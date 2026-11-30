@@ -1,4 +1,3 @@
-# KE24_DRIVE_READ_RETRY_V1: leituras somente leitura com retry limitado.
 from src.pipeline.ke24_drive_read_retry import execute_drive_read
 from pathlib import Path
 
