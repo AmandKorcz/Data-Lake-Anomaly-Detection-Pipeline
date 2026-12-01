@@ -16,6 +16,8 @@
   "technical_thresholds": {
     "anomaly_percentile_medium_min": 90,
     "anomaly_percentile_high_min": 95,
+    "pretrained_margin_medium_min": null,
+    "pretrained_margin_high_min": null,
     "stability_medium_min": 40,
     "stability_high_min": 100
   }

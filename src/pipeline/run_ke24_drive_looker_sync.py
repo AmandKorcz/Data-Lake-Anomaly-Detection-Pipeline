@@ -10,6 +10,7 @@ from src.loading.ke24_looker_sheet import (
     SHEET_ID_ENV,
     build_matrix,
     check_existing_sheet,
+    count_classification_updates,
     create_empty_sheet,
     get_spreadsheet_id,
     inspect_sheet,
@@ -73,7 +74,7 @@ def main():
     print("Historico verificado do Drive:", len(state.history), "alertas")
     print("Registros de exportacao para Looker:", len(desired) - 1)
     print("Colunas da visao minimizada:", len(desired[0]))
-    print("Status financeiro: PENDENTE DE REGRAS APROVADAS")
+    print("Prioridade exibida conforme o classification_status do historico protegido.")
 
     if not args.publish and not os.getenv(SHEET_ID_ENV, "").strip():
         print(f"Configure {SHEET_ID_ENV} apos usar --create-sheet.")
@@ -89,6 +90,7 @@ def main():
     previous_count = check_existing_sheet(existing, desired)
     print("Alertas ja presentes no Sheets:", previous_count)
     print("Alertas a sincronizar:", len(desired) - 1 - previous_count)
+    print("Prioridades experimentais a atualizar:", count_classification_updates(existing, desired))
 
     if not args.publish:
         print("Status: PREVIA APROVADA. Nenhum upload realizado.")

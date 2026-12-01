@@ -90,7 +90,8 @@ def ke24_pipeline():
         body=(
             "Extracoes novas: {{ ti.xcom_pull(task_ids='preflight')['extracoes'] }}. "
             "Lancamentos novos: {{ ti.xcom_pull(task_ids='preflight')['registros'] }}. "
-            "A autorizacao inclui processed, historico de alertas, fila e contexto no Google Sheets, "
+            "A autorizacao inclui processed, historico de alertas, atualizacao tecnica de prioridade "
+            "nas linhas existentes da fila e do contexto no Google Sheets, e a fonte Looker quando configurada, "
             "e a substituicao do snapshot completo no BigQuery "
             "(datalake-pipeline.profitability_data.ke24_processed). "
             "Os alertas novos sao calculados durante a execucao. "

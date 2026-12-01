@@ -1,6 +1,10 @@
 from copy import deepcopy
 
 from src.privacy.anonymize_ke24 import generate_token
+from src.review.ke24_review_company_aliases import (
+    alias_file_path,
+    load_private_company_aliases,
+)
 
 def protect_company_rule_keys(rules, secret_key):
 
@@ -26,6 +30,17 @@ def protect_company_rule_keys(rules, secret_key):
     protected_rules = deepcopy(rules)
     protected_companies = {}
 
+    # Regras podem usar o código de origem ou o alias privado exibido nos
+    # fluxos operacionais. O alias resolve para o mesmo token HMAC do dataset,
+    # sem exigir que o código original seja copiado para o JSON de regras.
+    aliases = {}
+    if alias_file_path().is_file():
+        token_to_label = load_private_company_aliases(secret_key)
+        aliases = {
+            label.strip().casefold(): token
+            for token, label in token_to_label.items()
+        }
+
     for company_code, thresholds in company_rules.items():
         # Valida o identificador
         if not isinstance(company_code, str) or not company_code.strip():
@@ -39,12 +54,17 @@ def protect_company_rule_keys(rules, secret_key):
             )
 
         # Utiliza o mesmo HMAC aplicado na ingestão
-        company_token = generate_token(
+        source_token = generate_token(
             value=company_code,
             column="company_code",
             company=company_code,
             secret_key=secret_key,
         )
+        # Prefer an exact source-code match when it exists; otherwise allow a
+        # configured private alias such as NGAA to resolve to its source token.
+        company_token = source_token
+        if source_token not in aliases.values():
+            company_token = aliases.get(company_code.strip().casefold(), source_token)
 
         # Impede duplicidade após normalização
         if company_token in protected_companies:

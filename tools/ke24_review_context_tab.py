@@ -8,7 +8,7 @@ from src.review.ke24_review_company_aliases import (
 from src.review.ke24_review_context_sync import plan_context_sync
 from src.review.ke24_review_context import CONTEXT_HEADERS
 from src.review.ke24_review_google_sheets import (
-    append_private_context_rows, create_private_context_tab,
+    sync_private_context_rows, create_private_context_tab,
     get_context_sheet_id, get_spreadsheet_id, read_private_context_matrix,
     read_review_sheet_matrix, verify_private_review_sheet,
 )
@@ -28,8 +28,8 @@ def reconcile_context(sheets, drive, spreadsheet_id, history, aliases, *,
     baseline = load_snapshot(key, spreadsheet_id, queue_id, path=snapshot_file)
     queue = read_review_sheet_matrix(sheets, spreadsheet_id)
     queue_plan = plan_review_sheet_sync(history, [], queue, trusted_snapshot=baseline)
-    if queue_plan.new_alert_count:
-        raise RuntimeError("Novos alertas na origem: sincronize a fila antes do contexto.")
+    if queue_plan.new_alert_count or queue_plan.classification_updates:
+        raise RuntimeError("Fila desatualizada: sincronize fila antes do contexto.")
     context_id = get_context_sheet_id(sheets, drive, spreadsheet_id)
     old_context = (read_private_context_matrix(sheets, spreadsheet_id)
                    if context_id is not None else None)
@@ -38,6 +38,7 @@ def reconcile_context(sheets, drive, spreadsheet_id, history, aliases, *,
         "queue_alerts": len(queue) - 1,
         "context_existing": plan.existing_count,
         "context_new": plan.new_count,
+        "context_updates": len(plan.classification_updates),
         "requests_not_authenticated": queue_plan.pending_request_count,
         "published": False,
     }
@@ -51,17 +52,24 @@ def reconcile_context(sheets, drive, spreadsheet_id, history, aliases, *,
         # One-time creation of a separate tab. The operational queue is not edited.
         context_id = create_private_context_tab(sheets, drive, spreadsheet_id)
         old_context = [list(CONTEXT_HEADERS)]
-    if not plan.new_rows:
+    if not plan.new_rows and not plan.classification_updates:
         return summary
     try:
-        append_private_context_rows(sheets, spreadsheet_id, context_id, plan.new_rows)
+        sync_private_context_rows(
+            sheets,
+            spreadsheet_id,
+            context_id,
+            old_context,
+            plan.classification_updates,
+            plan.new_rows,
+        )
     except Exception:
         raise ContextPublishIndeterminate(
             "Publicacao do contexto indeterminada; NAO repetir sem executar --preview."
         ) from None
     try:
         after = read_private_context_matrix(sheets, spreadsheet_id)
-        if after != [*old_context, *[list(row) for row in plan.new_rows]]:
+        if after != [list(row) for row in plan.expected_after]:
             raise RuntimeError("Conteudo inesperado apos append do contexto.")
         if read_review_sheet_matrix(sheets, spreadsheet_id) != queue:
             raise RuntimeError("Fila original alterada durante publicacao do contexto.")
@@ -124,7 +132,7 @@ def main(argv=None):
             key=key, publish=False,
         )
     print("KE24 - aba PRIVADA de contexto (sem revisao humana autenticada)")
-    for field in ("queue_alerts", "context_existing", "context_new",
+    for field in ("queue_alerts", "context_existing", "context_new", "context_updates",
                   "requests_not_authenticated", "published"):
         print(f"{field}: {summary[field]}")
     print("Sinal estatistico NAO significa erro financeiro confirmado.")

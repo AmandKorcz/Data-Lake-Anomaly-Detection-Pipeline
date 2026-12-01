@@ -17,6 +17,8 @@ class ContextPlan:
     existing_count: int
     new_count: int
     new_rows: tuple
+    classification_updates: tuple = ()
+    expected_after: tuple = ()
 
 
 def validate_context_matrix(matrix):
@@ -58,16 +60,37 @@ def plan_context_sync(history: pd.DataFrame, aliases: dict,
     context = context.sort_values(["period_key", "alert_id"], kind="stable")
     desired = [list(CONTEXT_HEADERS), *context.astype(str).values.tolist()]
     planned = validate_context_matrix(desired)
+    updates = []
     if context_matrix is None:
         existing = {}
+        observed_rows = [list(CONTEXT_HEADERS)]
     else:
         existing = validate_context_matrix(context_matrix)
+        observed_rows = [list(row) for row in context_matrix]
         if not set(existing).issubset(planned):
             raise RuntimeError("Contexto remoto contem ID nao presente na fila.")
         for aid, old_row in existing.items():
             if old_row != planned[aid]:
-                raise RuntimeError(
-                    "Contexto existente diverge da origem; nao sobrescrever."
+                new_row = planned[aid]
+                allowed_backfill = (
+                    old_row[:3] == new_row[:3]
+                    and old_row[7] == "PENDING"
+                    and old_row[8].startswith("PENDING")
+                    and new_row[7] in {"LOW", "MEDIUM", "HIGH"}
+                    and new_row[8] == "EXPERIMENTAL_CLASSIFICATION"
                 )
+                if not allowed_backfill:
+                    raise RuntimeError(
+                        "Contexto existente diverge da origem; alteracao bloqueada."
+                    )
+                updates.append(tuple(new_row))
     new_rows = tuple(tuple(row) for row in desired[1:] if row[0] not in existing)
-    return ContextPlan(len(existing), len(new_rows), new_rows)
+    update_by_id = {row[0]: row for row in updates}
+    expected_after = [list(CONTEXT_HEADERS)]
+    for old_row in observed_rows[1:]:
+        expected_after.append(list(update_by_id.get(old_row[0], old_row)))
+    expected_after.extend([list(row) for row in new_rows])
+    return ContextPlan(
+        len(existing), len(new_rows), new_rows,
+        tuple(updates), tuple(tuple(row) for row in expected_after),
+    )

@@ -31,6 +31,9 @@ NUMBER_COLUMNS = {"stability_rate", "materiality_percentile", "alert_count"}
 
 
 def get_spreadsheet_id():
+    from src.config.ke24_local_settings import load_ke24_local_settings
+
+    load_ke24_local_settings()
     spreadsheet_id = os.getenv(SHEET_ID_ENV, "").strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]+", spreadsheet_id):
         raise ValueError(f"Configure {SHEET_ID_ENV} com o ID da planilha criada pelo aplicativo.")
@@ -123,9 +126,39 @@ def check_existing_sheet(actual, desired):
         expected_row = expected_by_id.get(alert_id)
         if expected_row is None:
             raise RuntimeError("A planilha contem alerta inexistente no historico protegido.")
-        if not _row_equal(row, expected_row):
+        if _row_equal(row, expected_row):
+            continue
+        non_classification = [index for index in range(len(EXPORT_COLUMNS)) if index not in (4, 5)]
+        safe_classification_update = (
+            all(_cells_equal(row[index], expected_row[index]) for index in non_classification)
+            and row[4] == "PENDING"
+            and str(row[5]).startswith("PENDING")
+            and expected_row[4] in {"LOW", "MEDIUM", "HIGH"}
+            and expected_row[5] == "EXPERIMENTAL_CLASSIFICATION"
+        )
+        if not safe_classification_update:
             raise RuntimeError("Registro da planilha alterado; sobrescrita bloqueada.")
     return len(seen)
+
+
+def count_classification_updates(actual, desired):
+    """Count existing rows eligible for the narrow pending-to-experimental update."""
+    if not actual:
+        return 0
+    desired_by_id = {row[0]: row for row in desired[1:]}
+    count = 0
+    for row in actual[1:]:
+        expected = desired_by_id.get(row[0])
+        if expected is None or _row_equal(row, expected):
+            continue
+        if (
+            row[4] == "PENDING"
+            and str(row[5]).startswith("PENDING")
+            and expected[4] in {"LOW", "MEDIUM", "HIGH"}
+            and expected[5] == "EXPERIMENTAL_CLASSIFICATION"
+        ):
+            count += 1
+    return count
 
 
 def create_empty_sheet(

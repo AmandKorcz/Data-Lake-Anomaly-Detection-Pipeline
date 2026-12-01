@@ -12,8 +12,10 @@ ALLOWED_MODULES = (
     "src.pipeline.run_ke24",
     "src.pipeline.run_ke24_drive_model",
     "src.pipeline.run_ke24_drive_alert_persistence",
+    "src.pipeline.run_ke24_drive_looker_sync",
     "src.review.run_ke24_review_sheet",
     "tools.ke24_review_context_tab",
+    "tools.hide_ke24_classification_status_column",
     "tools.diagnose_ke24_recurrence",
     "src.pipeline.run_ke24_bigquery_processed",
 )

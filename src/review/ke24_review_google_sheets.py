@@ -151,6 +151,16 @@ def build_initialization_requests(sheet_id, owner_email):
             "start": {"sheetId": sheet_id, "rowIndex": 0, "columnIndex": 0},
             "rows": [header], "fields": "userEnteredValue",
         }},
+        {"updateDimensionProperties": {
+            "range": {
+                "sheetId": sheet_id,
+                "dimension": "COLUMNS",
+                "startIndex": 3,
+                "endIndex": 4,
+            },
+            "properties": {"hiddenByUser": True},
+            "fields": "hiddenByUser",
+        }},
         build_status_dropdown_request(sheet_id),
         {"addProtectedRange": {"protectedRange": {
             "range": {"sheetId": sheet_id,
@@ -226,6 +236,64 @@ def append_new_review_alerts(sheets_service, spreadsheet_id, sheet_id, rows):
             "fields": "userEnteredValue",
         }}], "includeSpreadsheetInResponse": False},
     ).execute()
+
+
+def sync_review_alert_rows(
+    sheets_service, spreadsheet_id, sheet_id, observed_matrix,
+    classification_updates=(), new_rows=(),
+):
+    """Atomically update approved priority cells and append new queue rows."""
+    from src.review.ke24_review_sheet import validate_review_sheet_matrix
+
+    validate_review_sheet_matrix(observed_matrix)
+    requests = []
+    row_index_by_id = {
+        row[0]: index + 1
+        for index, row in enumerate(observed_matrix[1:])
+    }
+    observed_by_id = {row[0]: row for row in observed_matrix[1:]}
+    seen_updates = set()
+    for row in classification_updates:
+        if len(row) != len(SHEET_COLUMNS) or row[0] in seen_updates:
+            raise ValueError("Atualizacao de classificacao duplicada ou invalida.")
+        if row[0] not in row_index_by_id:
+            raise ValueError("Alerta da reclassificacao ausente na fila.")
+        previous = observed_by_id[row[0]]
+        if not (
+            previous[1] == row[1]
+            and previous[2] == "PENDING"
+            and str(previous[3]).startswith("PENDING")
+            and row[2] in {"LOW", "MEDIUM", "HIGH"}
+            and row[3] == "EXPERIMENTAL_CLASSIFICATION"
+        ):
+            raise ValueError("Transicao de prioridade nao autorizada na fila.")
+        seen_updates.add(row[0])
+        requests.append({"updateCells": {
+            "start": {
+                "sheetId": sheet_id,
+                "rowIndex": row_index_by_id[row[0]],
+                "columnIndex": 2,
+            },
+            "rows": [{"values": [
+                {"userEnteredValue": {"stringValue": str(row[2])}},
+                {"userEnteredValue": {"stringValue": str(row[3])}},
+            ]}],
+            "fields": "userEnteredValue",
+        }})
+
+    if new_rows:
+        validate_review_sheet_matrix([list(SHEET_COLUMNS), *[list(row) for row in new_rows]])
+        requests.append({"appendCells": {
+            "sheetId": sheet_id,
+            "rows": [_typed_row(row) for row in new_rows],
+            "fields": "userEnteredValue",
+        }})
+
+    if requests:
+        sheets_service.spreadsheets().batchUpdate(
+            spreadsheetId=spreadsheet_id,
+            body={"requests": requests, "includeSpreadsheetInResponse": False},
+        ).execute()
 
 
 def _verify_private_context_tab(tab, owner_email):
@@ -359,3 +427,63 @@ def append_private_context_rows(sheets_service, spreadsheet_id, sheet_id, rows):
             "fields": "userEnteredValue",
         }}], "includeSpreadsheetInResponse": False},
     ).execute()
+
+
+def sync_private_context_rows(
+    sheets_service, spreadsheet_id, sheet_id, observed_matrix,
+    classification_updates=(), new_rows=(),
+):
+    from src.review.ke24_review_context_sync import validate_context_matrix
+
+    validate_context_matrix(observed_matrix)
+    row_index_by_id = {
+        row[0]: index + 1
+        for index, row in enumerate(observed_matrix[1:])
+    }
+    observed_by_id = {row[0]: row for row in observed_matrix[1:]}
+    requests = []
+    seen = set()
+    for row in classification_updates:
+        if len(row) != len(CONTEXT_COLUMNS) or row[0] in seen:
+            raise ValueError("Atualizacao de contexto duplicada ou invalida.")
+        if row[0] not in row_index_by_id:
+            raise ValueError("Alerta da atualizacao ausente no contexto.")
+        previous = observed_by_id[row[0]]
+        if not (
+            previous[:3] == list(row[:3])
+            and previous[7] == "PENDING"
+            and previous[8].startswith("PENDING")
+            and row[7] in {"LOW", "MEDIUM", "HIGH"}
+            and row[8] == "EXPERIMENTAL_CLASSIFICATION"
+        ):
+            raise ValueError("Transicao de prioridade nao autorizada no contexto.")
+        seen.add(row[0])
+        requests.append({"updateCells": {
+            "start": {
+                "sheetId": sheet_id,
+                "rowIndex": row_index_by_id[row[0]],
+                "columnIndex": 3,
+            },
+            "rows": [{"values": [
+                {"userEnteredValue": {"stringValue": str(value)}}
+                for value in row[3:]
+            ]}],
+            "fields": "userEnteredValue",
+        }})
+
+    if new_rows:
+        validate_context_matrix([list(CONTEXT_HEADERS), *[list(row) for row in new_rows]])
+        requests.append({"appendCells": {
+            "sheetId": sheet_id,
+            "rows": [{"values": [
+                {"userEnteredValue": {"stringValue": str(value)}}
+                for value in row
+            ]} for row in new_rows],
+            "fields": "userEnteredValue",
+        }})
+
+    if requests:
+        sheets_service.spreadsheets().batchUpdate(
+            spreadsheetId=spreadsheet_id,
+            body={"requests": requests, "includeSpreadsheetInResponse": False},
+        ).execute()

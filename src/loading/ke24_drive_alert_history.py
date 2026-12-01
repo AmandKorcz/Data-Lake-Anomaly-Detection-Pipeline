@@ -178,6 +178,42 @@ def append_new_alerts(previous, current, policy):
     return merged, len(only_new)
 
 
+def apply_pending_classifications(history, classified_current, policy):
+    """Apply an explicit backfill to matching pending rows only.
+
+    Alert identity, detection timestamps, operational status, and all model
+    details remain untouched. Only the three classification fields may move
+    from PENDING to an experimental LOW/MEDIUM/HIGH result.
+    """
+    if not isinstance(history, pd.DataFrame) or not isinstance(classified_current, pd.DataFrame):
+        raise TypeError("Historico e classificacao precisam ser DataFrames.")
+    if list(history.columns) != HISTORY_COLUMNS or list(classified_current.columns) != HISTORY_COLUMNS:
+        raise ValueError("Colunas do historico incompativeis com o contrato.")
+    validate_history(history, policy)
+    validate_history(classified_current, policy)
+
+    result = history.copy()
+    source = classified_current.set_index("alert_id")
+    changed = 0
+    classification_fields = ("alert_level", "classification_status", "alert_reason")
+    allowed_levels = {"LOW", "MEDIUM", "HIGH"}
+
+    for index, alert_id in result["alert_id"].items():
+        if alert_id not in source.index or result.at[index, "alert_level"] != "PENDING":
+            continue
+        proposed = source.loc[alert_id]
+        if proposed["alert_level"] not in allowed_levels:
+            continue
+        if proposed["classification_status"] != "EXPERIMENTAL_CLASSIFICATION":
+            continue
+        for field in classification_fields:
+            result.at[index, field] = proposed[field]
+        changed += 1
+
+    validate_history(result, policy)
+    return result, changed
+
+
 def serialize_history(history, policy):
     if history.empty:
         raise ValueError("Nao publicar historico vazio.")
@@ -208,7 +244,10 @@ def _same_state(expected, observed):
             and expected.snapshots == observed.snapshots)
 
 
-def publish_alert_history(read_service, write_service, expected_state, history, policy):
+def publish_alert_history(
+    read_service, write_service, expected_state, history, policy,
+    *, allow_classification_updates=False,
+):
     folder = get_alerts_folder_id()
     if history.empty:
         raise ValueError("Nao publicar historico vazio.")
@@ -220,18 +259,38 @@ def publish_alert_history(read_service, write_service, expected_state, history, 
     prior_ids = set(current_state.history["alert_id"])
     if not prior_ids.issubset(current_ids):
         raise RuntimeError("Publicacao tentaria remover alertas historicos.")
-    # Proibe mudar ou rebaixar qualquer registro ja persistido.
+    # Existing rows are immutable unless the caller explicitly enables the
+    # narrow pending-classification backfill.
     if not current_state.history.empty:
         original = current_state.history.set_index("alert_id")
         candidate = history.set_index("alert_id").loc[original.index]
+        compare_columns = list(original.columns)
+        if allow_classification_updates:
+            classification_fields = {"alert_level", "classification_status", "alert_reason"}
+            compare_columns = [column for column in compare_columns if column not in classification_fields]
+            old_pending = original["alert_level"].eq("PENDING")
+            allowed_new = candidate["alert_level"].isin({"LOW", "MEDIUM", "HIGH"})
+            allowed_status = candidate["classification_status"].eq("EXPERIMENTAL_CLASSIFICATION")
+            changed_classification = pd.concat(
+                [
+                    candidate[column].ne(original[column]).rename(column)
+                    for column in classification_fields
+                ],
+                axis=1,
+            ).any(axis=1)
+            allowed_transition = old_pending & allowed_new & allowed_status
+            if (changed_classification & ~allowed_transition).any():
+                raise RuntimeError(
+                    "Backfill so pode classificar alertas PENDING como experimentais."
+                )
         try:
             pd.testing.assert_frame_equal(
-                candidate, original, check_dtype=False, check_exact=False,
+                candidate[compare_columns], original[compare_columns], check_dtype=False, check_exact=False,
                 rtol=0, atol=1e-12,
             )
         except AssertionError as exc:
             raise RuntimeError("Regravacao de alertas historicos bloqueada.") from exc
-    if current_ids == prior_ids:
+    if current_ids == prior_ids and history.reset_index(drop=True).equals(current_state.history.reset_index(drop=True)):
         return {"published": False, "row_count": len(history)}
 
     # Um escritor pode ter visibilidade menor usando drive.file; bloquear discrepancias.
