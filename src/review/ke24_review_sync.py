@@ -18,6 +18,7 @@ class ReviewSheetPlan:
     pending_request_count: int
     pending_requests: tuple
     publication_authorized: bool = False
+    classification_updates: tuple = ()
 
 
 def plan_review_sheet_sync(alerts, events, observed_matrix=None, *, trusted_snapshot=None):
@@ -38,6 +39,7 @@ def plan_review_sheet_sync(alerts, events, observed_matrix=None, *, trusted_snap
 
     generated = [list(SHEET_COLUMNS)]
     proposals = []
+    classification_updates = []
     for row in canonical[1:]:
         alert_id = row[0]
         if alert_id not in baseline:
@@ -47,8 +49,18 @@ def plan_review_sheet_sync(alerts, events, observed_matrix=None, *, trusted_snap
         actual = observed[alert_id]
         if actual[:-1] != prior[:-1]:
             raise ValueError("Campo tecnico da planilha alterado; sobrescrita bloqueada.")
-        if row[1:4] != prior[1:4]:
-            raise ValueError("Origem historica alterada; reconciliacao manual necessaria.")
+        if row[1] != prior[1]:
+            raise ValueError("Competencia historica alterada; reconciliacao manual necessaria.")
+        if row[2:4] != prior[2:4]:
+            allowed_backfill = (
+                prior[2] == "PENDING"
+                and str(prior[3]).startswith("PENDING")
+                and row[2] in {"LOW", "MEDIUM", "HIGH"}
+                and row[3] == "EXPERIMENTAL_CLASSIFICATION"
+            )
+            if not allowed_backfill:
+                raise ValueError("Classificacao historica divergente; reclassificacao bloqueada.")
+            classification_updates.append(tuple(row))
         is_official_update = row[4:7] != prior[4:7]
         is_new_request = actual[-1] != prior[-1]
         if is_official_update and (is_new_request or prior[-1] != prior[4]):
@@ -67,6 +79,7 @@ def plan_review_sheet_sync(alerts, events, observed_matrix=None, *, trusted_snap
         pending_request_count=len(proposals),
         pending_requests=tuple(proposals),
         publication_authorized=False,
+        classification_updates=tuple(classification_updates),
     )
 
 

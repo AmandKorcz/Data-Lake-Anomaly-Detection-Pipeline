@@ -7,6 +7,7 @@ from src.alerts.build_ke24_pretrained_outputs import build_pretrained_dashboard
 from src.ingestion.google_drive_client import authenticate, authenticate_write
 from src.loading.ke24_drive_alert_history import (
     append_new_alerts,
+    apply_pending_classifications,
     get_alerts_folder_id,
     load_alert_history_state,
     publish_alert_history,
@@ -65,7 +66,20 @@ def main():
         "--publish", action="store_true",
         help="Publica snapshot + manifesto no Drive (somente se houver novos alertas).",
     )
+    parser.add_argument(
+        "--classify", action="store_true",
+        help="Aplica as regras privadas de prioridade; sem regras, mantém PENDING.",
+    )
+    parser.add_argument(
+        "--reclassify-existing", action="store_true",
+        help=(
+            "Na previa, planeja reclassificar alertas historicos PENDING; "
+            "com --publish, publica somente as alteracoes de classificacao."
+        ),
+    )
     args = parser.parse_args()
+    if args.reclassify_existing and not args.classify:
+        parser.error("--reclassify-existing exige --classify.")
     get_alerts_folder_id()
 
     print("\nKE24 - Persistencia do historico de alertas no Google Drive\n")
@@ -78,14 +92,40 @@ def main():
 
     processed = load_verified_processed_dataframe(read_service, policy, schema)
     features, feature_manifest, _ = build_features_in_memory(processed, policy)
-    preview = build_alert_preview_in_memory(features, feature_manifest, policy)
-    current = build_pending_alert_outputs_in_memory(
-        preview["candidates"], policy, datetime.now(timezone.utc)
-    )["history"]
+    protected_rules = None
+    if args.classify:
+        from src.ml.load_ke24_alert_rules import load_protected_alert_rules
+
+        try:
+            protected_rules = load_protected_alert_rules()
+        except (FileNotFoundError, RuntimeError) as exc:
+            print(
+                "Regras privadas de prioridade indisponiveis "
+                f"({type(exc).__name__}); os alertas permanecerao PENDING."
+            )
+
+    preview = build_alert_preview_in_memory(
+        features,
+        feature_manifest,
+        policy,
+        protected_rules=protected_rules,
+    )
+    outputs = build_pending_alert_outputs_in_memory(
+        preview["candidates"],
+        policy,
+        datetime.now(timezone.utc),
+        classified_candidates=preview["classified"],
+    )
+    current = outputs["history"]
 
     history, new_count, recurrence = prepare_alerts_with_business_recurrence(
         current, state.history, statuses, policy
     )
+    reclassified_count = 0
+    if args.reclassify_existing:
+        history, reclassified_count = apply_pending_classifications(
+            history, current, policy
+        )
     dashboard = build_pretrained_dashboard(history, policy)
 
     print("\nResumo (nenhum identificador ou valor financeiro exibido):")
@@ -103,7 +143,48 @@ def main():
     print(f"Total de alertas no historico: {len(history)}")
     print(f"Registros preparados para dashboard: {len(dashboard)}")
     print("Status operacional: coluna H da fila; historico original preservado.")
-    print("Classificacao financeira: PENDENTE de regras de negocio aprovadas.")
+    if preview["classified"] is None:
+        print("Classificacao financeira: PENDENTE de regras privadas aprovadas.")
+    elif args.reclassify_existing:
+        print(
+            "Classificacao calculada; a previa inclui a reclassificacao "
+            "experimental de alertas historicos PENDING."
+        )
+    else:
+        print(
+            "Classificacao calculada conforme as regras privadas; "
+            "o historico existente permanece intacto sem --reclassify-existing."
+        )
+    print(
+        "Prioridades calculadas para os candidatos desta execucao: "
+        + ", ".join(
+            f"{level}={int(count)}"
+            for level, count in outputs["history"]["alert_level"].value_counts().sort_index().items()
+        )
+    )
+    if args.reclassify_existing:
+        print(f"Alertas historicos PENDING reclassificados na previa: {reclassified_count}")
+        print(
+            "Prioridades resultantes no historico: "
+            + ", ".join(
+                f"{level}={int(count)}"
+                for level, count in history["alert_level"].value_counts().sort_index().items()
+            )
+        )
+    if preview["classified"] is not None:
+        for field in (
+            "materiality_level",
+            "anomaly_signal_level",
+            "stability_level",
+            "classification_status",
+        ):
+            counts = preview["classified"][field].value_counts().sort_index()
+            print(
+                f"{field}: "
+                + ", ".join(
+                    f"{value}={int(count)}" for value, count in counts.items()
+                )
+            )
 
     if not args.publish:
         if recurrence.publication_blockers:
@@ -115,7 +196,7 @@ def main():
             "Publicacao bloqueada: identidade de negocio ausente ou ambigua. "
             "Revise a previa antes de publicar novos alertas."
         )
-    if new_count == 0:
+    if new_count == 0 and reclassified_count == 0:
         print("\nStatus: SEM ALTERACOES. Historico remoto preservado; nenhum upload.")
         return
 
@@ -126,7 +207,14 @@ def main():
     write_service = build(
         "drive", "v3", credentials=authenticate_write(), cache_discovery=False
     )
-    result = publish_alert_history(read_service, write_service, state, history, policy)
+    result = publish_alert_history(
+        read_service,
+        write_service,
+        state,
+        history,
+        policy,
+        allow_classification_updates=args.reclassify_existing,
+    )
     print(f"\nStatus: PUBLICACAO VERIFICADA ({result['row_count']} alertas no historico).")
     print("Somente historico protegido foi publicado; nada no Google Sheets.")
 

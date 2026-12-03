@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -17,7 +18,10 @@ MODEL = "src.pipeline.run_ke24_drive_model"
 ALERT = "src.pipeline.run_ke24_drive_alert_persistence"
 QUEUE = "src.review.run_ke24_review_sheet"
 CONTEXT = "tools.ke24_review_context_tab"
+LOOKER = "src.pipeline.run_ke24_drive_looker_sync"
+LOOKER_SHEET_ENV = "KE24_LOOKER_SPREADSHEET_ID"
 MAX_REVIEW_ALERTS = 5000
+BIGQUERY = "src.pipeline.run_ke24_bigquery_processed"
 
 SEPARATOR = "-" * 68
 
@@ -139,7 +143,15 @@ def execute(
     verbose: bool = False,
     fast: bool = False,
     auto: bool = False,
+    approved_batch: str | None = None,
 ) -> Summary:
+    from src.config.ke24_local_settings import load_ke24_local_settings
+
+    load_ke24_local_settings()
+    if approved_batch is not None and (
+        not guided or re.fullmatch(r"[0-9a-f]{64}", approved_batch) is None
+    ):
+        raise ValueError("Lote aprovado invalido.")
     writes: list[str] = []
     alerts_total: int | None = None
     start = time.monotonic()
@@ -179,8 +191,14 @@ def execute(
         print(SEPARATOR)
         return Summary(False, phase, tuple(writes), alerts_total)
 
+    def can_publish(stage: str) -> bool:
+        return guided and (approved_batch is not None or approve(stage, ask))
+
     # 1. Preflight segue SEMPRE completo, inclusive em --fast.
-    pre = step("1/7 Validacao raw", PRE, requires="Preflight E2E: APROVADO")
+    preflight_args = ("--batch-fingerprint",) if approved_batch is not None else ()
+    pre = step("1/7 Validacao raw", PRE, *preflight_args, requires="Preflight E2E: APROVADO")
+    if approved_batch is not None and f"Impressao digital do lote: {approved_batch}" not in pre.splitlines():
+        raise FlowStopped("O lote mudou desde a aprovacao. Inicie uma nova execucao.")
     incoming = number(pre, "Extracoes novas")
     new_rows = number(pre, "Registros novos")
     print(f"   Novas extracoes: {quantity(incoming)} | Novos registros: {quantity(new_rows)}")
@@ -209,10 +227,11 @@ def execute(
         if incoming:
             if "Status: APROVADO" not in ing:
                 raise FlowStopped("Previa da ingestao sem aprovacao.")
-            if not guided or not approve("incluir XLSX novos no processed", ask):
+            if not can_publish("incluir XLSX novos no processed"):
                 return paused("processed")
+            batch_args = ("--expected-batch", approved_batch) if approved_batch is not None else ()
             written = step(
-                "2/7 Publicando processed", ING, "--publish-incremental",
+                "2/7 Publicando processed", ING, "--publish-incremental", *batch_args,
                 requires="Lote incremental publicado e validado.",
             )
             if "Status: APROVADO" not in written:
@@ -225,7 +244,7 @@ def execute(
             print("   Nenhum arquivo novo | Processed mantido.")
 
     # 3. O algoritmo ja e executado dentro da etapa 4 (build_alert_preview_in_memory).
-    if fast:
+    if fast or approved_batch is not None:
         stage_header("3/7 Machine Learning")
         print("   Integrado a etapa de alertas | Sem execucao duplicada.")
     else:
@@ -234,7 +253,7 @@ def execute(
 
     # 4. Esta etapa continua executando o modelo e verificando recorrencia real.
     preview = step(
-        "4/7 Previa de alertas", ALERT,
+        "4/7 Previa de alertas", ALERT, "--classify",
         requires="Status: PREVIA APROVADA. Nenhum upload realizado.",
     )
     blockers = number(preview, "Candidatos que exigem revisao antes de publicar")
@@ -249,10 +268,16 @@ def execute(
             f"{MAX_REVIEW_ALERTS} da fila/contexto."
         )
     if new_alerts:
-        if not guided or not approve("atualizar historico protegido de alertas", ask):
+        if not can_publish("atualizar historico protegido de alertas"):
             return paused("historico de alertas")
         confirmed = f"Status: PUBLICACAO VERIFICADA ({alerts_total} alertas no historico)."
-        step("4/7 Publicando historico protegido", ALERT, "--publish", requires=confirmed)
+        step(
+            "4/7 Publicando historico protegido",
+            ALERT,
+            "--publish",
+            "--classify",
+            requires=confirmed,
+        )
         writes.append("alert_history")
     else:
         print("   Historico mantido | Sem novos alertas.")
@@ -264,14 +289,18 @@ def execute(
     )
     que_old = number(queue, "existing_alerts")
     que_new = number(queue, "new_alerts")
+    que_updates = number(queue, "classification_updates")
     pending = number(queue, "requests_not_authenticated")
     pending_reviews = pending
-    print(f"   Na fila: {quantity(que_old)} | A adicionar: {quantity(que_new)}")
+    print(
+        f"   Na fila: {quantity(que_old)} | A adicionar: {quantity(que_new)} "
+        f"| Prioridades a atualizar: {quantity(que_updates)}"
+    )
     if que_old + que_new != alerts_total:
         raise FlowStopped("Historico e fila discordam em quantidade.")
     # Pedidos humanos nao autenticados sao informados apenas no resumo.
-    if que_new:
-        if not guided or not approve("adicionar novas linhas na fila de revisao", ask):
+    if que_new or que_updates:
+        if not can_publish("sincronizar novas linhas e prioridades na fila de revisao"):
             return paused("fila de revisao")
         step(
             "5/7 Publicando fila", QUEUE, "--publish", "--confirm-publish",
@@ -282,7 +311,9 @@ def execute(
             "5/7 Conferindo fila e snapshot", QUEUE, "--preview",
             requires="published: False",
         )
-        if number(check, "new_alerts") or number(check, "existing_alerts") != alerts_total:
+        if (number(check, "new_alerts")
+                or number(check, "classification_updates")
+                or number(check, "existing_alerts") != alerts_total):
             raise FlowStopped("Fila nao sincronizada apos escrita: NAO repetir sem conferir.")
     else:
         print("   Fila sincronizada.")
@@ -294,8 +325,9 @@ def execute(
     print(f"   Registros existentes: {quantity(ctx_old)} | A adicionar: {quantity(ctx_new)}")
     if number(ctx, "queue_alerts") != alerts_total or ctx_old + ctx_new != alerts_total:
         raise FlowStopped("Contexto e fila divergem.")
-    if ctx_new:
-        if not guided or not approve("adicionar novas linhas no contexto", ask):
+    ctx_updates = number(ctx, "context_updates")
+    if ctx_new or ctx_updates:
+        if not can_publish("adicionar novas linhas no contexto"):
             return paused("contexto")
         step(
             "6/7 Publicando contexto", CONTEXT, "--publish", "--confirm-publish",
@@ -306,12 +338,68 @@ def execute(
             "6/7 Conferindo contexto", CONTEXT, "--preview",
             requires="published: False",
         )
-        if number(check, "context_new") or number(check, "context_existing") != alerts_total:
+        if (number(check, "context_new") or number(check, "context_updates")
+                or number(check, "context_existing") != alerts_total):
             raise FlowStopped("Contexto nao sincronizado apos escrita: NAO repetir sem conferir.")
     else:
         print("   Contexto sincronizado.")
 
-    stage_header("7/7 Resumo da execucao")
+    if os.getenv(LOOKER_SHEET_ENV, "").strip():
+        looker = step(
+            "7/8 Previa da fonte Looker no Sheets",
+            LOOKER,
+            requires="Status: PREVIA APROVADA. Nenhum upload realizado.",
+        )
+        looker_new = number(looker, "Alertas a sincronizar")
+        looker_updates = number(looker, "Prioridades experimentais a atualizar")
+        if looker_new or looker_updates:
+            if not can_publish("sincronizar prioridades na fonte Looker do Google Sheets"):
+                return paused("fonte Looker")
+            step(
+                "7/8 Publicando fonte Looker no Sheets",
+                LOOKER,
+                "--publish",
+                requires="Status: SINCRONIZACAO VERIFICADA",
+            )
+            writes.append("looker_alerts")
+            check = step(
+                "7/8 Conferindo fonte Looker",
+                LOOKER,
+            )
+            if (number(check, "Prioridades experimentais a atualizar")
+                    or number(check, "Alertas a sincronizar")):
+                raise FlowStopped("Fonte Looker nao refletiu a classificacao publicada.")
+        else:
+            print("   Fonte Looker sincronizada | Sem alteracoes.")
+    else:
+        print(f"   Fonte Looker ignorada | {LOOKER_SHEET_ENV} nao configurada.")
+
+    bq_preview = step(
+        "8/8 Previa da tabela de rentabilidade BigQuery",
+        BIGQUERY,
+        requires="Prévia concluída. Use --publish para publicar a tabela.",
+    )
+
+    if guided:
+        if not can_publish(
+            "substituir o snapshot de rentabilidade no BigQuery "
+            "(datalake-pipeline.profitability_data.ke24_processed)"
+        ):
+            return paused("BigQuery rentabilidade")
+
+        step(
+            "7/8 Publicando rentabilidade no BigQuery",
+            BIGQUERY,
+            "--publish",
+            "--sync-profitability",
+            requires=(
+                "Publicação concluída. "
+                "As contagens no BigQuery conferem com o Drive."
+            ),
+        )
+        writes.append("bigquery_processed")
+
+    stage_header("9/9 Resumo da execucao")
     print("   Status: CONCLUIDO")
     print(f"   Tipo de fluxo: {'RAPIDO' if fast else 'COMPLETO'}")
     print(f"   Novas extracoes: {quantity(incoming)} | Novos alertas: {quantity(new_alerts)}")

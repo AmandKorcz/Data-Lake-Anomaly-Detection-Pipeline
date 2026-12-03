@@ -4,7 +4,7 @@ import argparse
 import os
 
 from src.review.ke24_review_google_sheets import (
-    SPREADSHEET_ENV, append_new_review_alerts,
+    SPREADSHEET_ENV, sync_review_alert_rows,
     create_private_review_sheet, get_spreadsheet_id,
     initialize_private_review_sheet, read_review_sheet_matrix,
     verify_private_review_sheet,
@@ -29,10 +29,11 @@ def reconcile_queue(sheets_service, drive_service, spreadsheet_id, alerts, *,
     info = {
         "existing_alerts": len(observed) - 1,
         "new_alerts": plan.new_alert_count,
+        "classification_updates": len(plan.classification_updates),
         "requests_not_authenticated": plan.pending_request_count,
         "published": False,
     }
-    if not publish or not plan.new_alert_count:
+    if not publish or not (plan.new_alert_count or plan.classification_updates):
         return info
 
     old_ids = set(validate_review_sheet_matrix(previous))
@@ -46,10 +47,17 @@ def reconcile_queue(sheets_service, drive_service, spreadsheet_id, alerts, *,
             "Planilha alterada durante a conferencia; nenhuma escrita realizada."
         )
     try:
-        append_new_review_alerts(sheets_service, spreadsheet_id, sheet_id, new_rows)
+        sync_review_alert_rows(
+            sheets_service,
+            spreadsheet_id,
+            sheet_id,
+            observed,
+            plan.classification_updates,
+            new_rows,
+        )
     except Exception:
         raise QueueReconciliationRequired(
-            "Inclusao indeterminada; confira a fila antes de tentar novamente."
+            "Sincronizacao indeterminada; confira a fila antes de tentar novamente."
         ) from None
 
     try:
@@ -137,7 +145,10 @@ def main(argv=None):
             key=key, publish=False,
         )
     print("KE24 - fila privada de revisao (sem identidade de analista)")
-    for k in ("existing_alerts", "new_alerts", "requests_not_authenticated", "published"):
+    for k in (
+        "existing_alerts", "new_alerts", "classification_updates",
+        "requests_not_authenticated", "published",
+    ):
         print(f"{k}: {outcome[k]}")
     print("Pedidos humanos sao PROPOSTAS, nunca revisoes automaticamente aprovadas.")
     return 0
