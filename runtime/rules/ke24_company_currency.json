@@ -1,0 +1,8 @@
+{
+  "company_currency": {
+    "NGAA": ["EUR"],
+    "NGMX": ["MXN"],
+    "NGMS": ["MXN"],
+    "NGRU": ["RUB"]
+  }
+}

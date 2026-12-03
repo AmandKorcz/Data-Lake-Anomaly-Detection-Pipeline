@@ -1,0 +1,39 @@
+{
+  "rules_name": "KE24_ALERT_CLASSIFICATION_EXPERIMENTAL",
+  "rules_version": "0.2",
+  "status": "experimental_auto_classification",
+  "currency_basis": {
+    "currency_type": 10,
+    "description": "local_currency"
+  },
+  "business_thresholds_by_company": {
+    "NGAA": {
+      "currency": "EUR",
+      "materiality_medium_min": 35047.7,
+      "materiality_high_min": 127569.418
+    },
+    "NGMX": {
+      "currency": "MXN",
+      "materiality_medium_min": 407126.8325,
+      "materiality_high_min": 1490783.591
+    },
+    "NGMS": {
+      "currency": "MXN",
+      "materiality_medium_min": 34869.1725,
+      "materiality_high_min": 325610.34
+    },
+    "NGRU": {
+      "currency": "RUB",
+      "materiality_medium_min": 1538367.23,
+      "materiality_high_min": 7514003.53
+    }
+  },
+  "technical_thresholds": {
+    "anomaly_percentile_medium_min": 90,
+    "anomaly_percentile_high_min": 95,
+    "pretrained_margin_medium_min": 0.04480630362,
+    "pretrained_margin_high_min": 0.1232613763,
+    "stability_medium_min": 40,
+    "stability_high_min": 100
+  }
+}

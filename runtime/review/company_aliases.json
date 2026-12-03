@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "companies": [
+    {
+      "company_code": "AT01",
+      "company_label": "NGAA"
+    },
+    {
+      "company_code": "MX01",
+      "company_label": "NGMX"
+    },
+    {
+      "company_code": "MX02",
+      "company_label": "NGMS"
+    },
+    {
+      "company_code": "RU01",
+      "company_label": "NGRU"
+    },
+    {
+      "company_code": "CN01",
+      "company_label": "NCBC"
+    },
+    {
+      "company_code": "CN02",
+      "company_label": "NCEC"
+    }
+  ]
+}
