@@ -9,9 +9,17 @@ KEY = b"KEY_ONLY_FOR_SYNTHETIC_TESTS_2026_12345"
 
 
 def test_no_private_file_returns_empty_mapping(monkeypatch):
-    monkeypatch.delenv("KE24_COMPANY_CURRENCY_RULES_FILE", raising=False)
-    # Evita depender do .env pessoal ao executar o teste.
-    monkeypatch.setattr("src.business_rules.ke24_company_currency.dotenv_values", lambda _: {})
+    monkeypatch.delenv(
+        "KE24_COMPANY_CURRENCY_RULES_FILE",
+        raising=False,
+    )
+    monkeypatch.delenv("KE24_LOCAL_RUNTIME", raising=False)
+
+    monkeypatch.setattr(
+        "src.business_rules.ke24_company_currency.dotenv_values",
+        lambda _: {},
+    )
+
     assert load_company_currency_rules(KEY) == {}
 
 

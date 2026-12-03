@@ -59,7 +59,8 @@ def verify_document(key, document, spreadsheet_id, sheet_id):
     if not isinstance(signature, str) or len(signature) != 64:
         raise ValueError("Assinatura do snapshot invalida.")
     payload = _payload(document["spreadsheet_id"], document["sheet_id"], document["rows"])
-    if (payload["schema_version"] != SNAPSHOT_VERSION
+    if (type(document["schema_version"]) is not int
+            or document["schema_version"] != SNAPSHOT_VERSION
             or document["spreadsheet_id"] != spreadsheet_id
             or document["sheet_id"] != sheet_id
             or not hmac.compare_digest(signature, _digest(key, payload))):

@@ -1,3 +1,8 @@
+"""Publicacao incremental do processed KE24 com autorizacao explicita.
+
+Nao apaga artefatos em falhas. O lock local nao substitui coordenacao distribuida.
+"""
+
 import hashlib
 import json
 import os

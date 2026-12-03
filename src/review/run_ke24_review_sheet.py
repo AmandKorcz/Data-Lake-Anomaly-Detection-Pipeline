@@ -16,6 +16,11 @@ from src.review.ke24_review_trusted_snapshot import (
 )
 
 
+from src.review.ke24_review_remote_snapshot import (
+    configured_id, read_remote, update_remote, writer,
+)
+
+
 class QueueReconciliationRequired(RuntimeError):
     """Remote state may have changed: no blind retries or overwrites."""
 
@@ -23,7 +28,12 @@ class QueueReconciliationRequired(RuntimeError):
 def reconcile_queue(sheets_service, drive_service, spreadsheet_id, alerts, *,
                     key, publish=False, snapshot_file=None):
     sheet_id = verify_private_review_sheet(sheets_service, drive_service, spreadsheet_id)
-    previous = load_snapshot(key, spreadsheet_id, sheet_id, path=snapshot_file)
+    remote_id = configured_id() if snapshot_file is None else None
+    version = None
+    if remote_id:
+        previous, version = read_remote(drive_service, remote_id, key, spreadsheet_id, sheet_id)
+    else:
+        previous = load_snapshot(key, spreadsheet_id, sheet_id, path=snapshot_file)
     observed = read_review_sheet_matrix(sheets_service, spreadsheet_id)
     plan = plan_review_sheet_sync(alerts, [], observed, trusted_snapshot=previous)
     info = {
@@ -46,6 +56,8 @@ def reconcile_queue(sheets_service, drive_service, spreadsheet_id, alerts, *,
         raise QueueReconciliationRequired(
             "Planilha alterada durante a conferencia; nenhuma escrita realizada."
         )
+    if remote_id and read_remote(drive_service, remote_id, key, spreadsheet_id, sheet_id)[1] != version:
+        raise QueueReconciliationRequired("Snapshot remoto alterado; nenhuma escrita realizada.")
     try:
         sync_review_alert_rows(
             sheets_service,
@@ -66,7 +78,10 @@ def reconcile_queue(sheets_service, drive_service, spreadsheet_id, alerts, *,
         now = validate_review_sheet_matrix(after)
         if now != planned:
             raise ValueError("Divergencia pos-publicacao")
-        save_snapshot(key, spreadsheet_id, sheet_id, after, path=snapshot_file)
+        if remote_id:
+            update_remote(drive_service, remote_id, key, spreadsheet_id, sheet_id, after, version)
+        else:
+            save_snapshot(key, spreadsheet_id, sheet_id, after, path=snapshot_file)
     except Exception:
         raise QueueReconciliationRequired(
             "Verificacao apos escrita indeterminada; nao repita automaticamente."
@@ -118,7 +133,7 @@ def main(argv=None):
         parser.error("Para publicar, use tambem --confirm-publish")
 
     if args.create:
-        if os.environ.get(SPREADSHEET_ENV) or snapshot_path().exists():
+        if configured_id() or os.environ.get(SPREADSHEET_ENV) or snapshot_path().exists():
             raise RuntimeError("Ja existe configuracao/snapshot; criar outra fila bloqueado.")
         with exclusive_review_writer():
             return _create_flow()
@@ -134,7 +149,7 @@ def main(argv=None):
     if history.empty:
         raise RuntimeError("Historico de alertas vazio: nao sincronizar fila.")
     if args.publish:
-        with exclusive_review_writer():
+        with writer(sheets, spreadsheet_id, drive_write):
             outcome = reconcile_queue(
                 sheets, drive_write, spreadsheet_id, history,
                 key=key, publish=True,

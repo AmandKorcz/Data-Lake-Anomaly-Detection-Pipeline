@@ -31,7 +31,7 @@ def load_operational_statuses(history, *, key):
         get_spreadsheet_id, read_review_sheet_matrix,
         verify_private_review_sheet,
     )
-    from src.review.ke24_review_trusted_snapshot import load_snapshot
+    from src.review.ke24_review_remote_snapshot import read_baseline
     from src.review.ke24_review_operational import operational_status_map
 
     spreadsheet_id = get_spreadsheet_id()
@@ -39,7 +39,7 @@ def load_operational_statuses(history, *, key):
     sheets = build("sheets", "v4", credentials=credential, cache_discovery=False)
     drive = build("drive", "v3", credentials=credential, cache_discovery=False)
     sheet_id = verify_private_review_sheet(sheets, drive, spreadsheet_id)
-    snapshot = load_snapshot(key, spreadsheet_id, sheet_id)
+    snapshot = read_baseline(drive, key, spreadsheet_id, sheet_id)
     matrix = read_review_sheet_matrix(sheets, spreadsheet_id)
     return operational_status_map(history, matrix, trusted_snapshot=snapshot)
 
