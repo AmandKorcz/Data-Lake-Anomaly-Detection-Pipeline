@@ -52,6 +52,18 @@ class TestKe24Fast(unittest.TestCase):
             raise AssertionError(f"Modulo inesperado: {module}")
         return runner
 
+    def test_skip_profitability_preview_and_guided(self):
+        for guided in (False, True):
+            with self.subTest(guided=guided):
+                calls = []
+                result = flow.execute(auto=True, guided=guided, skip_profitability=True,
+                                      runner=self.make_runner(calls),
+                                      ask=lambda _: self.fail("Unexpected approval"))
+                self.assertTrue(result.completed)
+                self.assertEqual(result.writes, ())
+                self.assertEqual([m for m, _ in calls],
+                                 [flow.PRE, flow.ALERT, flow.QUEUE, flow.CONTEXT])
+
     def test_auto_sem_arquivos_novos_escolhe_fluxo_rapido(self):
         calls = []
         result = flow.execute(auto=True, runner=self.make_runner(calls))

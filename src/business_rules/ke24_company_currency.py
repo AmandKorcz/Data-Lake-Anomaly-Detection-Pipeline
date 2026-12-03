@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+from src.config.ke24_runtime_paths import forbidden_private_path, resolve_path, local_default, runtime_root
 
 from dotenv import dotenv_values
 
@@ -14,12 +15,12 @@ def load_company_currency_rules(secret_key, *, path=None):
     if path is None:
         location = os.environ.get(ENV_NAME)
         if location is None:
-            location = dotenv_values(ROOT / "config" / ".env").get(ENV_NAME)
+            location = dotenv_values(ROOT / "config" / ".env").get(ENV_NAME) or local_default("rules/ke24_company_currency.json")
         if not location:
             return {}  # PENDING no motor, nao considerar uma moeda automaticamente aceita.
         path = location
-    resolved = Path(os.path.expandvars(str(path))).expanduser().resolve()
-    if resolved.is_relative_to(ROOT.resolve()):
+    resolved = resolve_path(path, ROOT)
+    if forbidden_private_path(resolved, ROOT):
         raise ValueError("Regras de empresas e moedas precisam ficar fora do repositorio.")
     with resolved.open(encoding="utf-8") as file:
         document = json.load(file)

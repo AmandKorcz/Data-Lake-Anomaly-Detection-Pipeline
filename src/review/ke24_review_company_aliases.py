@@ -4,6 +4,7 @@ import json
 import os
 import re
 from pathlib import Path
+from src.config.ke24_runtime_paths import forbidden_private_path, resolve_path, local_default, runtime_root
 
 from src.privacy.anonymize_ke24 import generate_token
 from src.review.ke24_review_context import ALIAS_PATTERN
@@ -14,12 +15,12 @@ MAX_COMPANIES = 100
 
 
 def alias_file_path():
-    return Path.home() / "AppData/Local/KE24/review/company_aliases.json"
+    return runtime_root() / "review/company_aliases.json"
 
 
 def _private_path(path):
-    target = Path(path).expanduser().resolve()
-    if target.is_relative_to(ROOT.resolve()):
+    target = resolve_path(path, ROOT)
+    if forbidden_private_path(target, ROOT):
         raise ValueError("O mapeamento privado deve permanecer fora do repositorio.")
     return target
 

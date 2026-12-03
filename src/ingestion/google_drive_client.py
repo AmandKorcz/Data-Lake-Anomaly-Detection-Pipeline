@@ -1,5 +1,6 @@
 from src.pipeline.ke24_drive_read_retry import execute_drive_read
 from pathlib import Path
+from src.config.ke24_runtime_paths import runtime_root
 
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
@@ -18,7 +19,7 @@ from src.config.ke24_local_settings import load_ke24_local_settings
 # Compartilha os IDs locais com os comandos de ingestao, modelos e Sheets.
 load_ke24_local_settings()
 
-OAUTH_DIR = Path.home() / "AppData/Local/KE24/oauth"
+OAUTH_DIR = runtime_root() / "oauth"
 
 CLIENT_FILE = OAUTH_DIR / "oauth-client.json"
 TOKEN_FILE = OAUTH_DIR / "drive-token.json"

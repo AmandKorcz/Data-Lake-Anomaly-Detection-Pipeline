@@ -36,10 +36,10 @@ class TestTerminalUI(unittest.TestCase):
             report = flow.execute(auto=True, runner=runner)
         output = buffer.getvalue()
         self.assertTrue(report.completed)
-        self.assertEqual(output.count(flow.SEPARATOR), 11)  # duas no cabecalho, 8 etapas e fim
-        for i in range(1, 7):
-            self.assertIn(f"[{i:02d}/07]", output)
-        self.assertIn("[08/08]", output)
+        self.assertEqual(output.count(flow.SEPARATOR), 12)  # duas no cabecalho, 8 etapas e fim
+        for i in range(1, 10):
+            self.assertIn(f"[{i:02d}/09]", output)
+        self.assertIn("[08/09]", output)
         self.assertIn("[09/09]", output)
         self.assertIn("Tipo de fluxo: RAPIDO", output)
         self.assertIn("Historico / fila / contexto: 4.063 alertas", output)

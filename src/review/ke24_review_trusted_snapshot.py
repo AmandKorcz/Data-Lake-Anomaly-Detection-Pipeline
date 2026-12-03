@@ -6,6 +6,7 @@ import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
+from src.config.ke24_runtime_paths import runtime_root
 from uuid import uuid4
 
 from src.review.ke24_review_sheet import validate_review_sheet_matrix
@@ -14,7 +15,7 @@ SNAPSHOT_VERSION = 1
 
 
 def snapshot_path():
-    return Path.home() / "AppData/Local/KE24/review/last_published_queue.json"
+    return runtime_root() / "review/last_published_queue.json"
 
 
 def _key_bytes(key):

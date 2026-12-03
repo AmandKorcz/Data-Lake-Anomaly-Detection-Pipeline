@@ -72,3 +72,6 @@ airflow/.env
 # Configuracao local portavel (privada)
 /airflow/.local.env
 !/airflow/.env.example
+
+# Private project-local runtime (never force-add)
+/runtime/
