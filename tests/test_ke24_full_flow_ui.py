@@ -13,8 +13,8 @@ ALERTS = (
     "Candidatos que exigem revisao antes de publicar: 0\n"
     "Alertas novos: 0\nTotal de alertas no historico: 4063\n"
 )
-QUEUE = "existing_alerts: 4063\nnew_alerts: 0\nrequests_not_authenticated: 1\npublished: False\n"
-CONTEXT = "queue_alerts: 4063\ncontext_existing: 4063\ncontext_new: 0\npublished: False\n"
+QUEUE = "existing_alerts: 4063\nnew_alerts: 0\nclassification_updates: 0\nrequests_not_authenticated: 1\npublished: False\n"
+CONTEXT = "queue_alerts: 4063\ncontext_existing: 4063\ncontext_new: 0\ncontext_updates: 0\npublished: False\n"
 
 
 def runner(label, module, args=(), *, verbose=False):
@@ -23,19 +23,24 @@ def runner(label, module, args=(), *, verbose=False):
         flow.ALERT: ALERTS,
         flow.QUEUE: QUEUE,
         flow.CONTEXT: CONTEXT,
+        flow.BIGQUERY: "Prévia concluída. Use --publish para publicar a tabela.",
     }[module])
 
 
 class TestTerminalUI(unittest.TestCase):
     def test_resumo_e_etapas_profissionais(self):
         buffer = StringIO()
-        with redirect_stdout(buffer):
+        with patch("src.config.ke24_local_settings.load_ke24_local_settings", return_value=()), \
+                patch.dict(flow.os.environ, {flow.LOOKER_SHEET_ENV: ""}), \
+                redirect_stdout(buffer):
             report = flow.execute(auto=True, runner=runner)
         output = buffer.getvalue()
         self.assertTrue(report.completed)
-        self.assertEqual(output.count(flow.SEPARATOR), 10)  # duas no cabecalho, 7 etapas e fim
-        for i in range(1, 8):
+        self.assertEqual(output.count(flow.SEPARATOR), 11)  # duas no cabecalho, 8 etapas e fim
+        for i in range(1, 7):
             self.assertIn(f"[{i:02d}/07]", output)
+        self.assertIn("[08/08]", output)
+        self.assertIn("[09/09]", output)
         self.assertIn("Tipo de fluxo: RAPIDO", output)
         self.assertIn("Historico / fila / contexto: 4.063 alertas", output)
         self.assertIn("Revisoes nao autenticadas: 1", output)

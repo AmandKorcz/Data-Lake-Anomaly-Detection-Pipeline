@@ -68,3 +68,7 @@ airflow/.env
 !/config/.env
 !/airflow/.env
 !/config/ke24.keys.env
+
+# Configuracao local portavel (privada)
+/airflow/.local.env
+!/airflow/.env.example

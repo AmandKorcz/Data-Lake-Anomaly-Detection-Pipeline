@@ -160,12 +160,20 @@ def test_protection_tampering_fails_closed(tamper):
 
 def test_initialization_requests_protect_a_to_g_only():
     req = live.build_initialization_requests(7, 'owner@example.com')
-    assert len(req) == 3
+    assert len(req) == 4
+    assert req[1] == {"updateDimensionProperties": {
+        "range": {"sheetId": 7, "dimension": "COLUMNS", "startIndex": 3, "endIndex": 4},
+        "properties": {"hiddenByUser": True}, "fields": "hiddenByUser",
+    }}
     region = req[-1]['addProtectedRange']['protectedRange']
     assert region['range']['endColumnIndex'] == 7
     assert region['warningOnly'] is False
     assert region['editors']['users'] == ['owner@example.com']
-    assert req[1]['setDataValidation']['range']['startColumnIndex'] == 7
+    assert region['range']['startColumnIndex'] == 0
+    validation = req[2]['setDataValidation']
+    assert validation['range']['startColumnIndex'] == 7
+    assert validation['range']['endColumnIndex'] == 8
+    assert validation['rule']['strict'] is True
     assert 'formulaValue' not in str(req)
 
 

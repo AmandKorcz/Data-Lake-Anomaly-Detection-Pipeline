@@ -86,7 +86,7 @@ def test_preview_readonly_and_never_creates_tab(tmp_path):
     sheets,drive,path=prepared(tmp_path)
     summary=action(sheets,drive,path)
     assert summary == {'queue_alerts': 2, 'context_existing': 0,
-                       'context_new': 2, 'requests_not_authenticated': 0,
+                       'context_new': 2, 'context_updates': 0, 'requests_not_authenticated': 0,
                        'published': False}
     assert sheets.context_created == sheets.context_appends == 0
     assert len(sheets.metadata['sheets']) == 1
@@ -164,7 +164,7 @@ def test_private_tab_content_tampered_blocks(tmp_path):
     sheets,drive,path=prepared(tmp_path)
     action(sheets,drive,path,publish=True)
     sheets.context_matrix[1][1]='Empresa Alterada'
-    with pytest.raises(RuntimeError,match='sobrescrever'):
+    with pytest.raises(RuntimeError,match='Contexto existente diverge da origem; alteracao bloqueada'):
         action(sheets,drive,path,publish=True)
     assert sheets.context_appends==1
 
@@ -190,7 +190,7 @@ def test_queue_edit_race_detected_before_creation(tmp_path):
 
 def test_queue_lacks_new_history_alerts_blocks(tmp_path):
     sheets,drive,path=prepared(tmp_path,(A,))
-    with pytest.raises(RuntimeError,match='Novos alertas'):
+    with pytest.raises(RuntimeError,match='Fila desatualizada: sincronize fila antes do contexto'):
         action(sheets,drive,path,ids=(A,B),publish=True)
     assert sheets.context_created==0
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 from tools.ke24_full_flow import (
-    ALERT, CONTEXT, ING, MODEL, PRE, QUEUE,
+    ALERT, CONTEXT, ING, MODEL, PRE, QUEUE, BIGQUERY,
     FlowStopped, Result, approve, execute, number,
 )
 
@@ -17,12 +17,22 @@ AL_NEW = ('Candidatos que exigem revisao antes de publicar: 0\n'
           'Status: PREVIA APROVADA. Nenhum upload realizado.\n')
 AL_ZERO = AL_NEW.replace('Alertas novos: 3', 'Alertas novos: 0')
 AL_PUB = 'Status: PUBLICACAO VERIFICADA (10 alertas no historico).\n'
-QU_NEW = 'existing_alerts: 7\nnew_alerts: 3\nrequests_not_authenticated: 1\npublished: False\n'
-QU_ZERO = 'existing_alerts: 10\nnew_alerts: 0\nrequests_not_authenticated: 1\npublished: False\n'
+QU_NEW = 'existing_alerts: 7\nnew_alerts: 3\nclassification_updates: 0\nrequests_not_authenticated: 1\npublished: False\n'
+QU_ZERO = 'existing_alerts: 10\nnew_alerts: 0\nclassification_updates: 0\nrequests_not_authenticated: 1\npublished: False\n'
 QU_PUB = QU_NEW.replace('published: False', 'published: True')
-CO_NEW = 'queue_alerts: 10\ncontext_existing: 7\ncontext_new: 3\npublished: False\n'
-CO_ZERO = 'queue_alerts: 10\ncontext_existing: 10\ncontext_new: 0\npublished: False\n'
+CO_NEW = 'queue_alerts: 10\ncontext_existing: 7\ncontext_new: 3\ncontext_updates: 0\npublished: False\n'
+CO_ZERO = 'queue_alerts: 10\ncontext_existing: 10\ncontext_new: 0\ncontext_updates: 0\npublished: False\n'
 CO_PUB = CO_NEW.replace('published: False', 'published: True')
+
+
+BQ_PRE = "Prévia concluída. Use --publish para publicar a tabela."
+BQ_PUB = "Publicação concluída. As contagens no BigQuery conferem com o Drive."
+
+
+@pytest.fixture(autouse=True)
+def isolate_looker(monkeypatch):
+    monkeypatch.setattr("src.config.ke24_local_settings.load_ke24_local_settings", lambda: ())
+    monkeypatch.delenv("KE24_LOOKER_SPREADSHEET_ID", raising=False)
 
 
 def runner_for(*sequence):
@@ -43,18 +53,20 @@ def full():
         (ING, ('--publish-incremental',), ING_PUB),
         (ING, (), ING_ZERO),
         (MODEL, (), MODEL_OK),
-        (ALERT, (), AL_NEW),
-        (ALERT, ('--publish',), AL_PUB),
+        (ALERT, ('--classify',), AL_NEW),
+        (ALERT, ('--publish', '--classify'), AL_PUB),
         (QUEUE, ('--preview',), QU_NEW),
         (QUEUE, ('--publish', '--confirm-publish'), QU_PUB),
         (QUEUE, ('--preview',), QU_ZERO),
         (CONTEXT, ('--preview',), CO_NEW),
         (CONTEXT, ('--publish', '--confirm-publish'), CO_PUB),
         (CONTEXT, ('--preview',), CO_ZERO),
+        (BIGQUERY, (), BQ_PRE),
+        (BIGQUERY, ('--publish', '--sync-profitability'), BQ_PUB),
     ]
 
 
-def test_guided_runs_all_7_phases_and_demands_4_approvals():
+def test_guided_runs_all_phases_and_demands_5_approvals():
     run, calls = runner_for(*full())
     approvals = []
     def ask(prompt):
@@ -62,8 +74,8 @@ def test_guided_runs_all_7_phases_and_demands_4_approvals():
         return 'PUBLICAR'
     s = execute(guided=True, runner=run, ask=ask)
     assert s.completed and s.alerts == 10
-    assert s.writes == ('processed', 'alert_history', 'review_queue', 'review_context')
-    assert len(approvals) == 4 and len(calls) == 13
+    assert s.writes == ('processed', 'alert_history', 'review_queue', 'review_context', 'bigquery_processed')
+    assert len(approvals) == 5 and len(calls) == 15
 
 
 def test_preview_with_raw_new_stops_without_write():
@@ -89,19 +101,19 @@ def test_decline_after_ingestion_preserves_partial_completion_report():
 
 def test_no_new_raw_alerts_pending_preview_stops_before_write():
     run, calls = runner_for((PRE, (), PRE_ZERO), (ING, (), ING_ZERO),
-                            (MODEL, (), MODEL_OK), (ALERT, (), AL_NEW))
+                            (MODEL, (), MODEL_OK), (ALERT, ('--classify',), AL_NEW))
     s = execute(runner=run)
     assert s.paused_at == 'historico de alertas' and len(calls) == 4
 
 
 def test_no_changes_checks_all_read_only():
     run, calls = runner_for((PRE, (), PRE_ZERO), (ING, (), ING_ZERO),
-                            (MODEL, (), MODEL_OK), (ALERT, (), AL_ZERO),
+                            (MODEL, (), MODEL_OK), (ALERT, ('--classify',), AL_ZERO),
                             (QUEUE, ('--preview',), QU_ZERO),
-                            (CONTEXT, ('--preview',), CO_ZERO))
+                            (CONTEXT, ('--preview',), CO_ZERO), (BIGQUERY, (), BQ_PRE))
     s = execute(runner=run, ask=lambda _: pytest.fail('should not prompt'))
     assert s.completed and s.writes == () and s.alerts == 10
-    assert len(calls) == 6
+    assert len(calls) == 7
 
 
 def test_error_in_preflight_stops():
@@ -131,7 +143,7 @@ def test_no_approval_if_ingestion_preview_lacks_approval():
 def test_ambiguous_recurring_alerts_block_publication():
     blocked = AL_NEW.replace('revisao antes de publicar: 0', 'revisao antes de publicar: 5')
     run, calls = runner_for((PRE, (), PRE_ZERO), (ING, (), ING_ZERO),
-                            (MODEL, (), MODEL_OK), (ALERT, (), blocked))
+                            (MODEL, (), MODEL_OK), (ALERT, ('--classify',), blocked))
     with pytest.raises(FlowStopped, match='BLOQUEADA'):
         execute(guided=True, runner=run, ask=lambda _: 'PUBLICAR')
     assert len(calls) == 4
@@ -155,8 +167,8 @@ def test_processed_idempotence_required():
 
 def test_alerts_publish_different_total_stops():
     run, calls = runner_for((PRE, (), PRE_ZERO), (ING, (), ING_ZERO),
-                            (MODEL, (), MODEL_OK), (ALERT, (), AL_NEW),
-                            (ALERT, ('--publish',), 'Status: PUBLICACAO VERIFICADA (11 alertas no historico).'))
+                            (MODEL, (), MODEL_OK), (ALERT, ('--classify',), AL_NEW),
+                            (ALERT, ('--publish', '--classify'), 'Status: PUBLICACAO VERIFICADA (11 alertas no historico).'))
     with pytest.raises(FlowStopped): execute(guided=True, runner=run, ask=lambda _: 'PUBLICAR')
     assert len(calls) == 5
 
@@ -164,7 +176,7 @@ def test_alerts_publish_different_total_stops():
 def test_queue_count_must_match_history():
     wrong = QU_NEW.replace('new_alerts: 3', 'new_alerts: 2')
     run, calls = runner_for((PRE, (), PRE_ZERO), (ING, (), ING_ZERO),
-                            (MODEL, (), MODEL_OK), (ALERT, (), AL_ZERO),
+                            (MODEL, (), MODEL_OK), (ALERT, ('--classify',), AL_ZERO),
                             (QUEUE, ('--preview',), wrong))
     with pytest.raises(FlowStopped, match='discordam'):
         execute(guided=True, runner=run, ask=lambda _: 'PUBLICAR')
@@ -172,9 +184,9 @@ def test_queue_count_must_match_history():
 
 
 def test_context_count_must_match_queue():
-    wrong = CO_NEW.replace('context_new: 3', 'context_new: 2')
+    wrong = CO_NEW.replace('context_new: 3\ncontext_updates: 0', 'context_new: 2')
     run, calls = runner_for((PRE, (), PRE_ZERO), (ING, (), ING_ZERO),
-                            (MODEL, (), MODEL_OK), (ALERT, (), AL_ZERO),
+                            (MODEL, (), MODEL_OK), (ALERT, ('--classify',), AL_ZERO),
                             (QUEUE, ('--preview',), QU_ZERO), (CONTEXT, ('--preview',), wrong))
     with pytest.raises(FlowStopped, match='divergem'):
         execute(guided=True, runner=run, ask=lambda _: 'PUBLICAR')
@@ -202,7 +214,7 @@ def test_eof_rejects_confirmation():
 
 def test_publish_queue_not_confirmed_blocks_context():
     run, calls = runner_for((PRE, (), PRE_ZERO), (ING, (), ING_ZERO),
-                            (MODEL, (), MODEL_OK), (ALERT, (), AL_ZERO),
+                            (MODEL, (), MODEL_OK), (ALERT, ('--classify',), AL_ZERO),
                             (QUEUE, ('--preview',), QU_NEW),
                             (QUEUE, ('--publish', '--confirm-publish'), QU_NEW))
     with pytest.raises(FlowStopped): execute(guided=True, runner=run, ask=lambda _: 'PUBLICAR')
@@ -211,21 +223,22 @@ def test_publish_queue_not_confirmed_blocks_context():
 
 def test_guided_resume_after_processed_with_pending_alerts():
     run, calls = runner_for((PRE, (), PRE_ZERO), (ING, (), ING_ZERO),
-                            (MODEL, (), MODEL_OK), (ALERT, (), AL_NEW),
-                            (ALERT, ('--publish',), AL_PUB),
+                            (MODEL, (), MODEL_OK), (ALERT, ('--classify',), AL_NEW),
+                            (ALERT, ('--publish', '--classify'), AL_PUB),
                             (QUEUE, ('--preview',), QU_NEW),
                             (QUEUE, ('--publish', '--confirm-publish'), QU_PUB),
                             (QUEUE, ('--preview',), QU_ZERO),
                             (CONTEXT, ('--preview',), CO_NEW),
                             (CONTEXT, ('--publish', '--confirm-publish'), CO_PUB),
-                            (CONTEXT, ('--preview',), CO_ZERO))
+                            (CONTEXT, ('--preview',), CO_ZERO), (BIGQUERY, (), BQ_PRE),
+                            (BIGQUERY, ('--publish', '--sync-profitability'), BQ_PUB))
     s = execute(guided=True, runner=run, ask=lambda _: 'PUBLICAR')
-    assert s.completed and s.writes == ('alert_history', 'review_queue', 'review_context')
+    assert s.completed and s.writes == ('alert_history', 'review_queue', 'review_context', 'bigquery_processed')
 
 
 def test_queue_preview_nonzero_stops_before_context():
     run, calls = runner_for((PRE, (), PRE_ZERO), (ING, (), ING_ZERO),
-                            (MODEL, (), MODEL_OK), (ALERT, (), AL_ZERO),
+                            (MODEL, (), MODEL_OK), (ALERT, ('--classify',), AL_ZERO),
                             (QUEUE, ('--preview',), Result(1, 'Falhou')))
     with pytest.raises(FlowStopped): execute(guided=True, runner=run)
     assert len(calls) == 5
@@ -235,7 +248,7 @@ def test_capacity_checked_before_alert_history_publication():
     too_many = AL_NEW.replace("Total de alertas no historico: 10",
                               "Total de alertas no historico: 5001")
     run, calls = runner_for((PRE, (), PRE_ZERO), (ING, (), ING_ZERO),
-                            (MODEL, (), MODEL_OK), (ALERT, (), too_many))
+                            (MODEL, (), MODEL_OK), (ALERT, ('--classify',), too_many))
     with pytest.raises(FlowStopped, match='capacidade'):
         execute(guided=True, runner=run, ask=lambda _: 'PUBLICAR')
     assert len(calls) == 4
@@ -254,7 +267,7 @@ def test_airflow_approval_publishes_the_validated_batch_without_prompting():
                      ask=lambda _: pytest.fail("Airflow não deve pedir entrada no terminal"))
 
     assert result.completed
-    assert result.writes == ("processed", "alert_history", "review_queue", "review_context")
+    assert result.writes == ("processed", "alert_history", "review_queue", "review_context", "bigquery_processed")
     assert len(calls) == len(steps)
 
 

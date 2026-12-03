@@ -135,7 +135,7 @@ def test_change_to_technical_origin_blocks():
     state = snapshot((A,))
     changed = alerts((A,))
     changed.loc[0, "period_key"] = "2026-10"
-    with pytest.raises(ValueError, match="Origem historica"):
+    with pytest.raises(ValueError, match="Competencia historica alterada; reconciliacao manual necessaria"):
         sync.plan_review_sheet_sync(changed, [], state, trusted_snapshot=state)
 
 
