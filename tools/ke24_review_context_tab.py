@@ -13,9 +13,7 @@ from src.review.ke24_review_google_sheets import (
     read_review_sheet_matrix, verify_private_review_sheet,
 )
 from src.review.ke24_review_sync import plan_review_sheet_sync
-from src.review.ke24_review_trusted_snapshot import (
-    exclusive_review_writer, load_snapshot,
-)
+from src.review.ke24_review_remote_snapshot import read_baseline, writer
 
 
 class ContextPublishIndeterminate(RuntimeError):
@@ -25,7 +23,7 @@ class ContextPublishIndeterminate(RuntimeError):
 def reconcile_context(sheets, drive, spreadsheet_id, history, aliases, *,
                       key, publish=False, snapshot_file=None):
     queue_id = verify_private_review_sheet(sheets, drive, spreadsheet_id)
-    baseline = load_snapshot(key, spreadsheet_id, queue_id, path=snapshot_file)
+    baseline = read_baseline(drive, key, spreadsheet_id, queue_id, path=snapshot_file)
     queue = read_review_sheet_matrix(sheets, spreadsheet_id)
     queue_plan = plan_review_sheet_sync(history, [], queue, trusted_snapshot=baseline)
     if queue_plan.new_alert_count or queue_plan.classification_updates:
@@ -121,7 +119,7 @@ def main(argv=None):
     sheets, drive, history, key = _services()
     aliases = load_private_company_aliases(key)
     if args.publish:
-        with exclusive_review_writer():
+        with writer(sheets, spreadsheet_id, drive):
             summary = reconcile_context(
                 sheets, drive, spreadsheet_id, history, aliases,
                 key=key, publish=True,

@@ -485,7 +485,7 @@ def prepare_new_cycle(version: str):
         read_review_sheet_matrix, read_private_context_matrix,
         verify_private_review_sheet,
     )
-    from src.review.ke24_review_trusted_snapshot import load_snapshot
+    from src.review.ke24_review_remote_snapshot import read_baseline
 
     print(f"\n{SEPARATOR}")
     print("KE24 | PREPARACAO PARA NOVO CICLO")
@@ -512,7 +512,7 @@ def prepare_new_cycle(version: str):
     context_id = get_context_sheet_id(sheets, drive_writer, spreadsheet_id)
     if context_id is None:
         raise FlowStopped("A aba de contexto nao existe; interromper para conferencia.")
-    baseline = load_snapshot(key, spreadsheet_id, queue_id)
+    baseline = read_baseline(drive_writer, key, spreadsheet_id, queue_id)
     queue = read_review_sheet_matrix(sheets, spreadsheet_id)
     context = read_private_context_matrix(sheets, spreadsheet_id)
     surfaces = check_alert_surfaces(state.history, queue, baseline, context)
