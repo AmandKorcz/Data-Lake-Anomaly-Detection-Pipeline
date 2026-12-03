@@ -31,6 +31,9 @@ NUMBER_COLUMNS = {"stability_rate", "materiality_percentile", "alert_count"}
 
 
 def get_spreadsheet_id():
+    from src.config.ke24_local_settings import load_ke24_local_settings
+
+    load_ke24_local_settings()
     spreadsheet_id = os.getenv(SHEET_ID_ENV, "").strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]+", spreadsheet_id):
         raise ValueError(f"Configure {SHEET_ID_ENV} com o ID da planilha criada pelo aplicativo.")
@@ -123,21 +126,54 @@ def check_existing_sheet(actual, desired):
         expected_row = expected_by_id.get(alert_id)
         if expected_row is None:
             raise RuntimeError("A planilha contem alerta inexistente no historico protegido.")
-        if not _row_equal(row, expected_row):
+        if _row_equal(row, expected_row):
+            continue
+        non_classification = [index for index in range(len(EXPORT_COLUMNS)) if index not in (4, 5)]
+        safe_classification_update = (
+            all(_cells_equal(row[index], expected_row[index]) for index in non_classification)
+            and row[4] == "PENDING"
+            and str(row[5]).startswith("PENDING")
+            and expected_row[4] in {"LOW", "MEDIUM", "HIGH"}
+            and expected_row[5] == "EXPERIMENTAL_CLASSIFICATION"
+        )
+        if not safe_classification_update:
             raise RuntimeError("Registro da planilha alterado; sobrescrita bloqueada.")
     return len(seen)
 
 
-def create_empty_sheet(sheets_service):
+def count_classification_updates(actual, desired):
+    """Count existing rows eligible for the narrow pending-to-experimental update."""
+    if not actual:
+        return 0
+    desired_by_id = {row[0]: row for row in desired[1:]}
+    count = 0
+    for row in actual[1:]:
+        expected = desired_by_id.get(row[0])
+        if expected is None or _row_equal(row, expected):
+            continue
+        if (
+            row[4] == "PENDING"
+            and str(row[5]).startswith("PENDING")
+            and expected[4] in {"LOW", "MEDIUM", "HIGH"}
+            and expected[5] == "EXPERIMENTAL_CLASSIFICATION"
+        ):
+            count += 1
+    return count
+
+
+def create_empty_sheet(
+    sheets_service, *, workbook_title=WORKBOOK_TITLE, sheet_title=SHEET_TITLE,
+    column_count=len(EXPORT_COLUMNS),
+):
     result = sheets_service.spreadsheets().create(
         body={
-            "properties": {"title": WORKBOOK_TITLE},
+            "properties": {"title": workbook_title},
             "sheets": [{
                 "properties": {
-                    "title": SHEET_TITLE,
+                    "title": sheet_title,
                     "gridProperties": {
                         "rowCount": 1000,
-                        "columnCount": len(EXPORT_COLUMNS),
+                        "columnCount": column_count,
                         "frozenRowCount": 1,
                     },
                 },
@@ -150,7 +186,11 @@ def create_empty_sheet(sheets_service):
     return result
 
 
-def inspect_sheet(sheets_service, drive_service, spreadsheet_id):
+def inspect_sheet(
+    sheets_service, drive_service, spreadsheet_id, *,
+    sheet_title=SHEET_TITLE, column_count=len(EXPORT_COLUMNS),
+    legacy_column_count=None,
+):
     target = drive_service.files().get(
         fileId=spreadsheet_id,
         fields="id,mimeType,shared,trashed,capabilities(canEdit)",
@@ -166,17 +206,25 @@ def inspect_sheet(sheets_service, drive_service, spreadsheet_id):
         fields="spreadsheetId,sheets(properties(sheetId,title,gridProperties))",
     ).execute()
     sheets = metadata.get("sheets", [])
-    if len(sheets) != 1 or sheets[0].get("properties", {}).get("title") != SHEET_TITLE:
+    if len(sheets) != 1 or sheets[0].get("properties", {}).get("title") != sheet_title:
         raise RuntimeError("Destino nao corresponde a uma planilha KE24 dedicada.")
     sheet = sheets[0]["properties"]
     grid = sheet.get("gridProperties", {})
-    if grid.get("columnCount") != len(EXPORT_COLUMNS) or not isinstance(sheet.get("sheetId"), int):
+    actual_column_count = grid.get("columnCount")
+    if (
+        not isinstance(actual_column_count, int)
+        or actual_column_count not in (column_count, legacy_column_count)
+        or not isinstance(sheet.get("sheetId"), int)
+    ):
         raise RuntimeError("Formato da aba nao corresponde ao contrato KE24.")
     return sheet
 
 
-def read_sheet_matrix(sheets_service, spreadsheet_id):
-    value_range = f"'{SHEET_TITLE}'!A1:{_letter(len(EXPORT_COLUMNS))}"
+def read_sheet_matrix(
+    sheets_service, spreadsheet_id, *, sheet_title=SHEET_TITLE,
+    column_count=len(EXPORT_COLUMNS),
+):
+    value_range = f"'{sheet_title}'!A1:{_letter(column_count)}"
     return sheets_service.spreadsheets().values().get(
         spreadsheetId=spreadsheet_id,
         range=value_range,

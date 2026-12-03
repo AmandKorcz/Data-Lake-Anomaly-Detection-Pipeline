@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from src.config.ke24_runtime_paths import forbidden_private_path, resolve_path, local_default, runtime_root
 
 from dotenv import dotenv_values
 
@@ -16,7 +17,7 @@ def get_key_location():
         key_location = os.environ[KEY_ENV_VARIABLE]
     else:
         configuration = dotenv_values(PROJECT_ROOT / ".env")
-        key_location = configuration.get(KEY_ENV_VARIABLE)
+        key_location = configuration.get(KEY_ENV_VARIABLE) or local_default("secrets/ke24_hmac_dev.key")
 
     if not key_location or not key_location.strip():
         raise RuntimeError(
@@ -33,14 +34,10 @@ def load_hmac_key_from_environment():
     # Expande variáveis como %LOCALAPPDATA% no Windows
     expanded_location = os.path.expandvars(key_location)
 
-    key_path = (
-        Path(expanded_location)
-        .expanduser()
-        .resolve()
-    )
+    key_path = resolve_path(expanded_location, PROJECT_ROOT)
 
     # Impede arquivos de chave dentro do repositório
-    if key_path.is_relative_to(PROJECT_ROOT.resolve()):
+    if forbidden_private_path(key_path, PROJECT_ROOT):
         raise ValueError(
             "A chave HMAC deve ficar fora do repositório."
         )

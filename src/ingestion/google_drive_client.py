@@ -1,4 +1,6 @@
+from src.pipeline.ke24_drive_read_retry import execute_drive_read
 from pathlib import Path
+from src.config.ke24_runtime_paths import runtime_root
 
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
@@ -17,7 +19,7 @@ from src.config.ke24_local_settings import load_ke24_local_settings
 # Compartilha os IDs locais com os comandos de ingestao, modelos e Sheets.
 load_ke24_local_settings()
 
-OAUTH_DIR = Path.home() / "AppData/Local/KE24/oauth"
+OAUTH_DIR = runtime_root() / "oauth"
 
 CLIENT_FILE = OAUTH_DIR / "oauth-client.json"
 TOKEN_FILE = OAUTH_DIR / "drive-token.json"
@@ -25,7 +27,7 @@ TOKEN_FILE = OAUTH_DIR / "drive-token.json"
 WRITE_TOKEN_FILE = OAUTH_DIR / "drive-write-token.json"
 
 WRITE_SCOPES = [
-    "https://www.googleapis.com/auth/drive.file"
+    "https://www.googleapis.com/auth/drive"
 ]
 
 SCOPES = [
@@ -105,12 +107,12 @@ def list_raw_xlsx_files(service):
     page_token = None
 
     while True:
-        response = service.files().list(
+        response = execute_drive_read(lambda: service.files().list(
             q=query,
             fields="nextPageToken, files(id, name, mimeType)",
             pageSize=100,
             pageToken=page_token
-        ).execute()
+        ))
 
         files.extend(
             file
@@ -125,11 +127,7 @@ def list_raw_xlsx_files(service):
 
     return sorted(files, key=lambda file: file["name"])
 
-
-
 def authenticate_write():
-    #Autentica o Google Drive com permissão de escrita
-
     credentials = None
 
     if WRITE_TOKEN_FILE.exists():
@@ -137,10 +135,9 @@ def authenticate_write():
             str(WRITE_TOKEN_FILE)
         )
 
+        # Se o token antigo não tiver o novo escopo, solicitar autorização novamente.
         if not credentials.has_scopes(WRITE_SCOPES):
-            raise ValueError(
-                "O token de escrita não possui o escopo esperado."
-            )
+            credentials = None
 
     if (
         credentials
@@ -161,9 +158,10 @@ def authenticate_write():
             access_type="offline",
         )
 
+    # Se o consentimento não conceder o escopo solicitado, parar sem salvar o token.
     if not credentials.has_scopes(WRITE_SCOPES):
         raise ValueError(
-            "A autorização de escrita não foi concedida."
+            "A autorização de escrita não concedeu acesso ao Drive."
         )
 
     WRITE_TOKEN_FILE.parent.mkdir(

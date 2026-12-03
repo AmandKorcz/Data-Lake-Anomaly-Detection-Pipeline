@@ -29,6 +29,7 @@ def build_pending_alert_outputs_in_memory(
     detected_at_utc,
     *,
     previous_history=None,
+    classified_candidates=None,
 ):
 
     if not isinstance(candidates, pd.DataFrame):
@@ -46,30 +47,57 @@ def build_pending_alert_outputs_in_memory(
     if not candidates.empty:
         validate_pretrained_materiality(candidates)
 
-    pending = candidates.copy()
-    pending["alert_level"] = "PENDING"
-    pending["classification_status"] = PENDING_CLASSIFICATION_STATUS
-    pending["alert_reason"] = PENDING_ALERT_REASON
+    if classified_candidates is None:
+        current = candidates.copy()
+        current["alert_level"] = "PENDING"
+        current["classification_status"] = PENDING_CLASSIFICATION_STATUS
+        current["alert_reason"] = PENDING_ALERT_REASON
+    else:
+        if not isinstance(classified_candidates, pd.DataFrame):
+            raise ValueError("A classificação precisa ser um DataFrame.")
+        if classified_candidates.columns.duplicated().any():
+            raise ValueError("Colunas duplicadas na classificação.")
+
+        required_classification = {
+            "alert_level", "classification_status", "alert_reason"
+        }
+        if not required_classification.issubset(classified_candidates.columns):
+            raise ValueError("Campos obrigatórios de classificação ausentes.")
+
+        identity = ["_source_file_sha256", "_source_row_number", "company_code"]
+        if not set(identity).issubset(classified_candidates.columns):
+            raise ValueError("Identidade ausente na classificação.")
+        expected_identity = candidates[identity].reset_index(drop=True)
+        actual_identity = classified_candidates[identity].reset_index(drop=True)
+        if not expected_identity.equals(actual_identity):
+            raise ValueError("A classificação alterou a identidade ou ordem dos candidatos.")
+
+        validate_record_identity(classified_candidates, allow_empty=True)
+        if not classified_candidates.empty:
+            validate_pretrained_materiality(classified_candidates)
+        current = classified_candidates.copy()
 
     history, dashboard = build_pretrained_outputs(
-        pending,
+        current,
         previous_history,
         detected_at_utc,
         privacy_policy,
     )
 
     if (
-        len(history) < len(pending)
+        len(history) < len(current)
         or len(dashboard) != len(history)
         or history["alert_id"].duplicated().any()
     ):
         raise RuntimeError("Histórico ou dashboard inconsistente.")
 
+    pending_current = int(current["alert_level"].eq("PENDING").sum())
     return {
-        "current_candidates": len(pending),
+        "current_candidates": len(current),
         "history": history,
         "dashboard": dashboard,
-        "pending_current": len(pending),
+        "pending_current": pending_current,
+        "prioritized_current": len(current) - pending_current,
     }
 
 
