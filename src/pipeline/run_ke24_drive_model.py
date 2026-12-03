@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 from pathlib import Path
+from src.config.ke24_runtime_paths import runtime_root
 
 import numpy as np
 from googleapiclient.discovery import build
@@ -22,7 +23,7 @@ from src.privacy.validate_protected_dataset import validate_protected_dataset
 
 
 PRIMARY_SEED = 42
-FULL_MODEL_DIR = Path.home() / "AppData" / "Local" / "KE24" / "models" / "full"
+FULL_MODEL_DIR = runtime_root() / "models/full"
 
 
 def prepare_temporal_matrices(dataset, feature_manifest, privacy_policy):

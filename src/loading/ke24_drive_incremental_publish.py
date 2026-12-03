@@ -1,8 +1,3 @@
-"""Publicacao incremental do processed KE24 com autorizacao explicita.
-
-Nao apaga artefatos em falhas. O lock local nao substitui coordenacao distribuida.
-"""
-
 import hashlib
 import json
 import os
@@ -10,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+from src.config.ke24_runtime_paths import runtime_root
 
 import pandas as pd
 from googleapiclient.http import MediaIoBaseUpload
@@ -26,10 +22,7 @@ from src.loading.ke24_drive_publish import _upload_and_verify
 from src.loading.plan_ke24_incremental import BUSINESS_KEY, FILE_ID, MANIFEST_COLUMNS
 
 LOCK_PATH = (
-    Path.home()
-    / "AppData"
-    / "Local"
-    / "KE24"
+    runtime_root()
     / "oauth"
     / "locks"
     / "incremental_processed.lock"

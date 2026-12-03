@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+from src.config.ke24_runtime_paths import forbidden_private_path, resolve_path, local_default, runtime_root
 
 from dotenv import dotenv_values
 
@@ -17,19 +18,17 @@ def resolve_private_rules_path():
 
     if location is None:
         configuration = dotenv_values(PROJECT_ROOT / ".env")
-        location = configuration.get(RULES_ENV_VARIABLE)
+        location = configuration.get(RULES_ENV_VARIABLE) or local_default("rules/ke24_alert_rules.json")
 
     if not isinstance(location, str) or not location.strip():
         raise RuntimeError(
             "Local das regras financeiras privadas não configurado."
         )
 
-    rules_path = Path(
-        os.path.expandvars(location.strip())
-    ).expanduser().resolve()
+    rules_path = resolve_path(location.strip(), PROJECT_ROOT)
 
     # Impede utilização de regras privadas dentro do repositório
-    if rules_path.is_relative_to(PROJECT_ROOT.resolve()):
+    if forbidden_private_path(rules_path, PROJECT_ROOT):
         raise ValueError(
             "O arquivo privado de regras deve ficar fora do repositório."
         )

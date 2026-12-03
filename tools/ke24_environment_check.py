@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+from src.config.ke24_runtime_paths import runtime_root, local_default, resolve_path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = ('dotenv', 'pandas', 'numpy', 'sklearn', 'openpyxl', 'pyarrow',
@@ -40,7 +41,7 @@ def main(argv=None):
         for key in ('KE24_DRIVE_RAW_FOLDER_ID', 'KE24_DRIVE_PROCESSED_FOLDER_ID', 'KE24_DRIVE_ALERTS_FOLDER_ID', 'KE24_REVIEW_SPREADSHEET_ID', 'KE24_PROFITABILITY_SPREADSHEET_ID'):
             check(key, bool(config.get(key) or os.getenv(key)))
         def file_check(key, value, directory=False):
-            p = Path(os.path.expandvars(value)).expanduser() if value else None
+            p = resolve_path(value) if value else None
             check(key, bool(p and (p.is_dir() if directory else p.is_file())))
         if args.airflow:
             check('Docker CLI', bool(shutil.which('docker')))
@@ -52,10 +53,10 @@ def main(argv=None):
             review = os.getenv('KE24_REVIEW_HOST_DIR') or airflow.get('KE24_REVIEW_HOST_DIR')
             check('AIRFLOW_POSTGRES_PASSWORD', bool(os.getenv('AIRFLOW_POSTGRES_PASSWORD') or airflow.get('AIRFLOW_POSTGRES_PASSWORD')))
         else:
-            for key in ('KE24_HMAC_KEY_FILE', 'KE24_ALERT_RULES_FILE', 'KE24_COMPANY_CURRENCY_RULES_FILE'):
-                file_check(key, os.getenv(key) or (config if key.endswith('CURRENCY_RULES_FILE') else local).get(key))
-            oauth = str(Path.home() / 'AppData/Local/KE24/oauth')
-            review = str(Path.home() / 'AppData/Local/KE24/review')
+            for key, relative in {'KE24_HMAC_KEY_FILE': 'secrets/ke24_hmac_dev.key', 'KE24_ALERT_RULES_FILE': 'rules/ke24_alert_rules.json', 'KE24_COMPANY_CURRENCY_RULES_FILE': 'rules/ke24_company_currency.json'}.items():
+                file_check(key, os.getenv(key) if key in os.environ else (config if key.endswith('CURRENCY_RULES_FILE') else local).get(key) or local_default(relative))
+            oauth = str(runtime_root() / 'oauth')
+            review = str(runtime_root() / 'review')
             check('Google ADC (arquivo explícito ou configuração padrão)', bool(os.getenv('GOOGLE_APPLICATION_CREDENTIALS') and Path(os.environ['GOOGLE_APPLICATION_CREDENTIALS']).is_file() or (Path.home() / '.config/gcloud/application_default_credentials.json').is_file() or (Path(os.getenv('APPDATA', str(Path.home()))) / 'gcloud/application_default_credentials.json').is_file()))
         for name in ('oauth-client.json', 'drive-token.json', 'drive-write-token.json'):
             check(name, bool(oauth and (Path(os.path.expandvars(oauth)).expanduser() / name).is_file()))
