@@ -1,0 +1,8 @@
+services:
+  airflow:
+    environment:
+      KE24_ALERT_RULES_FILE: /run/secrets/ke24_alert_rules.json
+      KE24_COMPANY_CURRENCY_RULES_FILE: /run/secrets/ke24_company_currency.json
+    volumes:
+      - "${KE24_ALERT_RULES_HOST_FILE:?Configure KE24_ALERT_RULES_HOST_FILE}:/run/secrets/ke24_alert_rules.json:ro"
+      - "${KE24_COMPANY_CURRENCY_HOST_FILE:?Configure KE24_COMPANY_CURRENCY_HOST_FILE}:/run/secrets/ke24_company_currency.json:ro"

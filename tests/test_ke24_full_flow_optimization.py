@@ -12,11 +12,19 @@ ALERT_ZERO = (
     "Candidatos que exigem revisao antes de publicar: 0\n"
     "Alertas novos: 0\nTotal de alertas no historico: 4063\n"
 )
-QUEUE_OK = "existing_alerts: 4063\nnew_alerts: 0\nrequests_not_authenticated: 1\npublished: False\n"
-CONTEXT_OK = "queue_alerts: 4063\ncontext_existing: 4063\ncontext_new: 0\npublished: False\n"
+QUEUE_OK = "existing_alerts: 4063\nnew_alerts: 0\nclassification_updates: 0\nrequests_not_authenticated: 1\npublished: False\n"
+CONTEXT_OK = "queue_alerts: 4063\ncontext_existing: 4063\ncontext_new: 0\ncontext_updates: 0\npublished: False\n"
 
 
 class TestKe24Fast(unittest.TestCase):
+    def setUp(self):
+        config = mock.patch("src.config.ke24_local_settings.load_ke24_local_settings", return_value=())
+        config.start()
+        self.addCleanup(config.stop)
+        patcher = mock.patch.dict("os.environ", {"KE24_LOOKER_SPREADSHEET_ID": ""})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     @staticmethod
     def make_runner(calls, *, raw=RAW_ZERO, alert=ALERT_ZERO, queue=QUEUE_OK,
                     context=CONTEXT_OK, bad_ingestion=False):
@@ -39,6 +47,8 @@ class TestKe24Fast(unittest.TestCase):
                 return flow.Result(0, queue)
             if module == flow.CONTEXT:
                 return flow.Result(0, context)
+            if module == flow.BIGQUERY:
+                return flow.Result(0, "Publicação concluída. As contagens no BigQuery conferem com o Drive." if "--publish" in args else "Prévia concluída. Use --publish para publicar a tabela.")
             raise AssertionError(f"Modulo inesperado: {module}")
         return runner
 
@@ -48,7 +58,7 @@ class TestKe24Fast(unittest.TestCase):
         self.assertTrue(result.completed)
         self.assertEqual(result.writes, ())
         self.assertEqual([m for m, _ in calls],
-                         [flow.PRE, flow.ALERT, flow.QUEUE, flow.CONTEXT])
+                         [flow.PRE, flow.ALERT, flow.QUEUE, flow.CONTEXT, flow.BIGQUERY])
 
     def test_auto_com_novos_arquivos_escolhe_fluxo_completo_em_previa(self):
         calls = []
@@ -66,12 +76,12 @@ class TestKe24Fast(unittest.TestCase):
         result = flow.execute(auto=True, guided=True, ask=ask,
                               runner=self.make_runner(calls, raw=RAW_ONE))
         self.assertTrue(result.completed)
-        self.assertEqual(result.writes, ("processed",))
-        self.assertEqual(len(prompts), 1)
+        self.assertEqual(result.writes, ("processed", "bigquery_processed"))
+        self.assertEqual(len(prompts), 2)
         self.assertIn((flow.MODEL, ()), calls)
         self.assertEqual(sum(m == flow.ING for m, _ in calls), 3)
         self.assertEqual(calls[0][0], flow.PRE)
-        self.assertEqual(calls[-1][0], flow.CONTEXT)
+        self.assertEqual(calls[-1][0], flow.BIGQUERY)
 
     def test_auto_contagens_inconsistentes_bloqueia_sem_prosseguir(self):
         for raw in (
@@ -125,14 +135,14 @@ class TestKe24Fast(unittest.TestCase):
         self.assertTrue(result.completed)
         self.assertEqual(result.alerts, 4063)
         self.assertEqual(result.writes, ())
-        self.assertEqual([m for m, a in calls], [flow.PRE, flow.ALERT, flow.QUEUE, flow.CONTEXT])
+        self.assertEqual([m for m, a in calls], [flow.PRE, flow.ALERT, flow.QUEUE, flow.CONTEXT, flow.BIGQUERY])
 
     def test_padrao_preserva_sequencia_antiga(self):
         calls = []
         result = flow.execute(runner=self.make_runner(calls))
         self.assertTrue(result.completed)
         self.assertEqual([m for m, a in calls], [
-            flow.PRE, flow.ING, flow.MODEL, flow.ALERT, flow.QUEUE, flow.CONTEXT,
+            flow.PRE, flow.ING, flow.MODEL, flow.ALERT, flow.QUEUE, flow.CONTEXT, flow.BIGQUERY,
         ])
 
     def test_fast_com_nova_extracao_nao_pula_ingestao(self):
@@ -152,8 +162,8 @@ class TestKe24Fast(unittest.TestCase):
         result = flow.execute(fast=True, guided=True, ask=ask,
                               runner=self.make_runner(calls, raw=RAW_ONE))
         self.assertTrue(result.completed)
-        self.assertEqual(result.writes, ("processed",))
-        self.assertEqual(len(answers), 1)
+        self.assertEqual(result.writes, ("processed", "bigquery_processed"))
+        self.assertEqual(len(answers), 2)
         self.assertEqual(sum(1 for m, _ in calls if m == flow.ING), 3)
         self.assertNotIn((flow.MODEL, ()), calls)
 
@@ -176,7 +186,7 @@ class TestKe24Fast(unittest.TestCase):
         alert = ALERT_ZERO.replace("publicar: 0", "publicar: 1")
         with self.assertRaisesRegex(flow.FlowStopped, "BLOQUEADA"):
             flow.execute(fast=True, runner=self.make_runner(calls, alert=alert))
-        self.assertNotIn((flow.ALERT, ("--publish",)), calls)
+        self.assertNotIn((flow.ALERT, ("--publish", "--classify")), calls)
 
     def test_alertas_acima_de_5000_sao_bloqueados(self):
         calls = []

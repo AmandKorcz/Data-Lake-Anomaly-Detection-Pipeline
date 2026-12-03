@@ -64,12 +64,12 @@ def test_missing_one_context_row_appends_only_missing():
 def test_existing_context_never_rewritten():
     prior = desired()
     prior[1][1] = 'Empresa Alterada'
-    with pytest.raises(RuntimeError, match='sobrescrever'):
+    with pytest.raises(RuntimeError, match='Contexto existente diverge da origem; alteracao bloqueada'):
         plan_context_sync(records(), ALIASES, queue(), prior)
 
 
 def test_new_alias_mapping_does_not_rewrite_context():
-    with pytest.raises(RuntimeError, match='sobrescrever'):
+    with pytest.raises(RuntimeError, match='Contexto existente diverge da origem; alteracao bloqueada'):
         plan_context_sync(records(), {TKN:'Empresa Nova'}, queue(), desired())
 
 
