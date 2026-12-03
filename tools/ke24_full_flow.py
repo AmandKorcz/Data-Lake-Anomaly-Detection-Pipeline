@@ -78,6 +78,7 @@ def run_module(
         proc = subprocess.Popen(
             command,
             cwd=ROOT,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -144,6 +145,7 @@ def execute(
     fast: bool = False,
     auto: bool = False,
     approved_batch: str | None = None,
+    skip_profitability: bool = False,
 ) -> Summary:
     from src.config.ke24_local_settings import load_ke24_local_settings
 
@@ -184,6 +186,8 @@ def execute(
         command = "python -m tools.ke24_full_flow --guided"
         if fast and not auto:
             command += " --fast"
+        if skip_profitability:
+            command += " --skip-profitability"
         print(f"\n{SEPARATOR}")
         print(f"PAUSADO | Etapa: {phase}")
         print(f"   Retomar: {command}")
@@ -196,7 +200,7 @@ def execute(
 
     # 1. Preflight segue SEMPRE completo, inclusive em --fast.
     preflight_args = ("--batch-fingerprint",) if approved_batch is not None else ()
-    pre = step("1/7 Validacao raw", PRE, *preflight_args, requires="Preflight E2E: APROVADO")
+    pre = step("1/9 Validacao raw", PRE, *preflight_args, requires="Preflight E2E: APROVADO")
     if approved_batch is not None and f"Impressao digital do lote: {approved_batch}" not in pre.splitlines():
         raise FlowStopped("O lote mudou desde a aprovacao. Inicie uma nova execucao.")
     incoming = number(pre, "Extracoes novas")
@@ -218,10 +222,10 @@ def execute(
     # 2. Nao ha motivo para baixar todos os XLSX de novo se a etapa 1 confirmou
     # que o conjunto de extracoes ja corresponde ao manifesto.
     if fast and incoming == 0 and new_rows == 0:
-        stage_header("2/7 Ingestao - processed")
+        stage_header("2/9 Ingestao - processed")
         print("   Dispensada | Nenhum arquivo novo para processar.")
     else:
-        ing = step("2/7 Previa da ingestao processed", ING)
+        ing = step("2/9 Previa da ingestao processed", ING)
         if number(ing, "Arquivos novos") != incoming:
             raise FlowStopped("RAW mudou entre preflight e previa: revalidar.")
         if incoming:
@@ -231,13 +235,13 @@ def execute(
                 return paused("processed")
             batch_args = ("--expected-batch", approved_batch) if approved_batch is not None else ()
             written = step(
-                "2/7 Publicando processed", ING, "--publish-incremental", *batch_args,
+                "2/9 Publicando processed", ING, "--publish-incremental", *batch_args,
                 requires="Lote incremental publicado e validado.",
             )
             if "Status: APROVADO" not in written:
                 raise FlowStopped("Publicacao processed nao confirmada. NAO repetir sem conferir.")
             writes.append("processed")
-            checked = step("2/7 Conferindo idempotencia", ING)
+            checked = step("2/9 Conferindo idempotencia", ING)
             if number(checked, "Arquivos novos") != 0:
                 raise FlowStopped("Idempotencia processed nao confirmada.")
         else:
@@ -245,15 +249,15 @@ def execute(
 
     # 3. O algoritmo ja e executado dentro da etapa 4 (build_alert_preview_in_memory).
     if fast or approved_batch is not None:
-        stage_header("3/7 Machine Learning")
+        stage_header("3/9 Machine Learning")
         print("   Integrado a etapa de alertas | Sem execucao duplicada.")
     else:
-        step("3/7 Treino e inferencia temporal (leitura)", MODEL,
+        step("3/9 Treino e inferencia temporal (leitura)", MODEL,
              requires="Status: APROVADO")
 
     # 4. Esta etapa continua executando o modelo e verificando recorrencia real.
     preview = step(
-        "4/7 Previa de alertas", ALERT, "--classify",
+        "4/9 Previa de alertas", ALERT, "--classify",
         requires="Status: PREVIA APROVADA. Nenhum upload realizado.",
     )
     blockers = number(preview, "Candidatos que exigem revisao antes de publicar")
@@ -272,7 +276,7 @@ def execute(
             return paused("historico de alertas")
         confirmed = f"Status: PUBLICACAO VERIFICADA ({alerts_total} alertas no historico)."
         step(
-            "4/7 Publicando historico protegido",
+            "4/9 Publicando historico protegido",
             ALERT,
             "--publish",
             "--classify",
@@ -284,7 +288,7 @@ def execute(
 
     # 5. Fila de revisao sem sobrescrever classificacoes humanas.
     queue = step(
-        "5/7 Previa da fila Google Sheets", QUEUE, "--preview",
+        "5/9 Previa da fila Google Sheets", QUEUE, "--preview",
         requires="published: False",
     )
     que_old = number(queue, "existing_alerts")
@@ -303,12 +307,12 @@ def execute(
         if not can_publish("sincronizar novas linhas e prioridades na fila de revisao"):
             return paused("fila de revisao")
         step(
-            "5/7 Publicando fila", QUEUE, "--publish", "--confirm-publish",
+            "5/9 Publicando fila", QUEUE, "--publish", "--confirm-publish",
             requires="published: True",
         )
         writes.append("review_queue")
         check = step(
-            "5/7 Conferindo fila e snapshot", QUEUE, "--preview",
+            "5/9 Conferindo fila e snapshot", QUEUE, "--preview",
             requires="published: False",
         )
         if (number(check, "new_alerts")
@@ -319,7 +323,7 @@ def execute(
         print("   Fila sincronizada.")
 
     # 6. Contexto de leitura, com comparacao explicita ao historico e a fila.
-    ctx = step("6/7 Previa de contexto", CONTEXT, "--preview", requires="published: False")
+    ctx = step("6/9 Previa de contexto", CONTEXT, "--preview", requires="published: False")
     ctx_old = number(ctx, "context_existing")
     ctx_new = number(ctx, "context_new")
     print(f"   Registros existentes: {quantity(ctx_old)} | A adicionar: {quantity(ctx_new)}")
@@ -330,12 +334,12 @@ def execute(
         if not can_publish("adicionar novas linhas no contexto"):
             return paused("contexto")
         step(
-            "6/7 Publicando contexto", CONTEXT, "--publish", "--confirm-publish",
+            "6/9 Publicando contexto", CONTEXT, "--publish", "--confirm-publish",
             requires="published: True",
         )
         writes.append("review_context")
         check = step(
-            "6/7 Conferindo contexto", CONTEXT, "--preview",
+            "6/9 Conferindo contexto", CONTEXT, "--preview",
             requires="published: False",
         )
         if (number(check, "context_new") or number(check, "context_updates")
@@ -346,7 +350,7 @@ def execute(
 
     if os.getenv(LOOKER_SHEET_ENV, "").strip():
         looker = step(
-            "7/8 Previa da fonte Looker no Sheets",
+            "7/9 Previa da fonte Looker no Sheets",
             LOOKER,
             requires="Status: PREVIA APROVADA. Nenhum upload realizado.",
         )
@@ -356,14 +360,14 @@ def execute(
             if not can_publish("sincronizar prioridades na fonte Looker do Google Sheets"):
                 return paused("fonte Looker")
             step(
-                "7/8 Publicando fonte Looker no Sheets",
+                "7/9 Publicando fonte Looker no Sheets",
                 LOOKER,
                 "--publish",
                 requires="Status: SINCRONIZACAO VERIFICADA",
             )
             writes.append("looker_alerts")
             check = step(
-                "7/8 Conferindo fonte Looker",
+                "7/9 Conferindo fonte Looker",
                 LOOKER,
             )
             if (number(check, "Prioridades experimentais a atualizar")
@@ -372,32 +376,37 @@ def execute(
         else:
             print("   Fonte Looker sincronizada | Sem alteracoes.")
     else:
+        stage_header("7/9 Fonte Looker")
         print(f"   Fonte Looker ignorada | {LOOKER_SHEET_ENV} nao configurada.")
 
-    bq_preview = step(
-        "8/8 Previa da tabela de rentabilidade BigQuery",
-        BIGQUERY,
-        requires="Prévia concluída. Use --publish para publicar a tabela.",
-    )
-
-    if guided:
-        if not can_publish(
-            "substituir o snapshot de rentabilidade no BigQuery "
-            "(datalake-pipeline.profitability_data.ke24_processed)"
-        ):
-            return paused("BigQuery rentabilidade")
-
-        step(
-            "7/8 Publicando rentabilidade no BigQuery",
+    if skip_profitability:
+        stage_header("8/9 Rentabilidade BigQuery")
+        print("   Dispensada | --skip-profitability")
+    else:
+        bq_preview = step(
+            "8/9 Previa da tabela de rentabilidade BigQuery",
             BIGQUERY,
-            "--publish",
-            "--sync-profitability",
-            requires=(
-                "Publicação concluída. "
-                "As contagens no BigQuery conferem com o Drive."
-            ),
+            requires="Prévia concluída. Use --publish para publicar a tabela.",
         )
-        writes.append("bigquery_processed")
+
+        if guided:
+            if not can_publish(
+                "substituir o snapshot de rentabilidade no BigQuery "
+                "(datalake-pipeline.profitability_data.ke24_processed)"
+            ):
+                return paused("BigQuery rentabilidade")
+
+            step(
+                "8/9 Publicando rentabilidade no BigQuery",
+                BIGQUERY,
+                "--publish",
+                "--sync-profitability",
+                requires=(
+                    "Publicação concluída. "
+                    "As contagens no BigQuery conferem com o Drive."
+                ),
+            )
+            writes.append("bigquery_processed")
 
     stage_header("9/9 Resumo da execucao")
     print("   Status: CONCLUIDO")
@@ -536,10 +545,12 @@ def main(argv=None) -> int:
         "--verbose", action="store_true",
         help="Exibe stdout integral; pode conter metadados privados",
     )
+    parser.add_argument("--skip-profitability", action="store_true",
+                        help="Ignora snapshot BigQuery e planilha de rentabilidade")
     parser.add_argument("--model-version", help="Versao exata do modelo salvo, exigida com --prepare-new-cycle")
     args = parser.parse_args(argv)
-    if args.prepare_new_cycle and (not args.model_version or args.fast):
-        parser.error("--prepare-new-cycle exige --model-version e nao aceita --fast")
+    if args.prepare_new_cycle and (not args.model_version or args.fast or args.skip_profitability):
+        parser.error("--prepare-new-cycle exige --model-version e nao aceita --fast ou --skip-profitability")
     if args.model_version and not args.prepare_new_cycle:
         parser.error("--model-version somente com --prepare-new-cycle")
     try:
@@ -551,6 +562,7 @@ def main(argv=None) -> int:
             fast=args.fast,
             auto=not args.fast,
             verbose=args.verbose,
+            skip_profitability=args.skip_profitability,
         )
     except FlowStopped as exc:
         print(f"\n{SEPARATOR}\nEXECUCAO INTERROMPIDA | {exc}")
