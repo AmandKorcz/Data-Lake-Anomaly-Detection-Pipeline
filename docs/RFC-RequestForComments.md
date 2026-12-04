@@ -183,7 +183,7 @@ O projeto será avaliado por meio de indicadores que medem tanto o desempenho t�
   Atingir uma taxa mínima de 75% de precisão na identificação de comportamentos anômalos relevantes nos dados financeiros analisados, assegurando maior confiabilidade nos resultados gerados pelo modelo.
 
  - **Otimização do tempo de processamento do _pipeline_ de dados**   
-  Garantir que os dados sejam processados e disponibilizados para análise em até 15 minutos após sua ingestão no data lake, assegurando agilidade na disponibilização das informações.
+  Garantir que os dados sejam processados e disponibilizados para análise em até 30 minutos após a disponibilização completa da base no Data Lake, assegurando agilidade na disponibilização das informações.
 
  - **Tempo de geração de alertas automáticos**  
   Garantir que alertas automáticos sejam emitidos em até 5 minutos após a identificação de possíveis inconsistências, viabilizando uma atuação proativa na identificação e tratamento de inconsistências.
