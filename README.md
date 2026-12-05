@@ -40,8 +40,8 @@ As informações detalhadas sobre requisitos, arquitetura, regras de negócio, t
 - 📄 [RFC — Documentação e Especificação do Projeto](https://docs.google.com/document/d/1t2XLt_Ihgp2Lqg98UlWBZv_qZmI6pyEhC30nf8SUBhY/edit?tab=t.0)
 - 📋 [Jira — Planejamento e Acompanhamento](https://amandakorczagin.atlassian.net/jira/software/projects/KAN/boards/1)
 - 📋 [LookerStudio - Dashboard de Alertas](https://datastudio.google.com/u/0/reporting/a2c17195-6985-4bb3-92ce-c44ffe977a6e/page/p_4jup8vsh9d)
-- 📋 [LookerStudio - Análise de Rentabilidade KE24]([https://datastudio.google.com/u/0/reporting/a2c17195-6985-4bb3-92ce-c44ffe977a6e/page/p_4jup8vsh9d](https://datastudio.google.com/u/0/reporting/850c8b7a-09c7-4543-a7f3-db500fcfee11/page/CT9DG))
-- 📋 [Google Drive - Arquivos base KE24]([https://datastudio.google.com/u/0/reporting/a2c17195-6985-4bb3-92ce-c44ffe977a6e/page/p_4jup8vsh9d](https://drive.google.com/drive/u/0/folders/1CNh_ybJ6Z463A4JKdynUksi6QdazbAM-))
+- 📋 [LookerStudio - Análise de Rentabilidade KE24](https://datastudio.google.com/u/0/reporting/850c8b7a-09c7-4543-a7f3-db500fcfee11/page/CT9DG)
+- 📋 [Google Drive - Arquivos base KE24](https://drive.google.com/drive/u/0/folders/1CNh_ybJ6Z463A4JKdynUksi6QdazbAM-)
 
 ---
 
